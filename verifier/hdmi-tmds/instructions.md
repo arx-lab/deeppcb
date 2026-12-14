@@ -1,0 +1,55 @@
+# HDMI TMDS differential pairs: placement and routing criteria
+
+Three data pairs and one clock pair carry the HDMI signal from its source to the connector. The two tracks of a pair work as one line: they run together, equal in length, over an unbroken plane. A branch reflects part of a signal, and a gap in the plane under a pair forces its return current to take a detour.
+
+The schematic is fixed. Judge placement and routing only. A gate applies only to parts the schematic has: skip the part of a gate that names something this board lacks, and never fail the layout for a missing part.
+
+## How to grade
+
+- Every item under Placement and Routing is a gate. The layout passes only if every gate passes.
+- `general-preferences.md` applies: what is judged, how to measure, the kinds of number and their bands, and NA. Its section "Differential pairs" holds here: it gives the words the gates use (pair, route, run, break-out, the same gap) and the pair rules that the gates below name.
+- The two end pads of a route, named under This board, are a source pad and an HDMI connector pad. A pair's length is the mean of its two routes' lengths.
+
+## Placement
+
+- **P1. Protection at the connector.** The pair rule "Protection at the connector" of general-preferences.md. The parts it names are the coupling capacitors. The copper from the connector pad to the protection pad, through the series resistor, is no longer than the figure This board gives (the published layout's own). Fail: as that rule says.
+- **P2. Series parts side by side.** The pair rule "Series parts side by side" of general-preferences.md, for the coupling capacitors and the series resistors. Fail: as that rule says.
+
+## Routing
+
+- **R1. Pair width and gap.** The pair rule "Pair width and gap" of general-preferences.md. Fail: as that rule says. The rule "Pair kept together" of `general-preferences.md` holds too, for every run of every pair. Fail: as that rule says.
+- **R2. Length match within each pair.** The pair rule "Length match within each pair" of general-preferences.md, with a figure of 0.75 mm (a rule of thumb: about 5 ps of travel). Fail: as that rule says.
+- **R3. Data length relative to the clock.** Each data pair's length differs from the clock pair's length by at most 22 mm (a rule of thumb: about 150 ps). Fail: a larger difference for any of the three data pairs.
+- **R4. Space between pairs.** The pair rule "Space between pairs" of general-preferences.md. Fail: as that rule says.
+- **R5. One plane under each pair, or a handled crossing.**
+
+  *The plane of a track.* The stackup decides it. Look at the copper layer next above the track's layer and the one next below, and at the thickness of the dielectric between the track's layer and each, in the stackup of the starting board (This board gives it). Where only one of the two layers has filled copper under the track, that copper is the track's plane. Where both have, the nearer is the track's plane: a thin dielectric on one side and a thick one on the other puts the plane on the thin side. Where the two are equally near, which is when the two thicknesses differ by no more than a quarter of the smaller, either serves, and the track has a whole plane as long as one of the two is whole under it. A pour that the layout adds on a signal layer serves as a plane only where a via joins it to a plane of its net within 200 mil (5.08 mm) of the track (a rule of thumb).
+
+  *The rule.* Each track of a pair runs over the filled copper of its plane. A track is off its plane only where no plane copper lies across its whole width (`general-preferences.md`, "Plane under a track"): a hole or a gap that takes away part of the width leaves the track on its plane. The clearance holes of the pair's own pads and vias count as plane copper, even where a hole of another net overlaps them; so does a strip of plane that the fill leaves out at the rim of such a hole where no other hole, split or edge opens the plane. Track copper that lies inside the pad of one of the pair's own vias belongs to the via. Whether the plane is ground or a supply is not judged here: the starting board sets which plane lies beside each layer.
+
+  *A split and a void.* A split is the gap between two pieces of plane copper on one layer. Any other place where a track is off its plane is a void: an opening in a plane, the edge of a plane, a track or zone of another net in the plane's layer, or the clearance holes of other parts as `general-preferences.md` counts them.
+
+  *Crossing a split.* A pair crosses a split where its plane changes from one piece to the other. That happens in two ways. A track runs over the gap. Or a via stands on the gap, and the pair's tracks lie beside one piece on one side of the via and beside the other piece on the other side. A via stands on the gap when its pad covers any part of it. A via from which the pair goes on beside a plane of another layer is a layer change, which R10 judges, and not a crossing.
+
+  The two tracks of a pair carry opposite currents, and at a narrow gap their two return currents can turn into each other along the gap's edge. That works only for the two tracks of a differential pair, only when both meet the gap together, and only while the gap is small. So a crossing passes when all three of these hold, and only then:
+
+  1. *A given split, crossed once.* The split is one the starting board has, not one the layout made. It is no wider than the starting board has it there. The run crosses it once.
+
+  2. *Both tracks together.* The two tracks cross on the same layer and at the same width, side by side, with no copper of another net between them and no more than 12 mil (0.305 mm) apart, edge to edge (a rule of thumb). Along the pair, one crossing is offset from the other by no more than 0.75 mm (the figure of R2). Where the crossing is at vias, the two vias join the same two layers, and the same two figures hold for the two vias.
+
+  3. *By the shortest way.* Over the gap each track is bare for no more than the split is wide there. Both are measured on the fill as saved, the same way: the length along a line as wide as the track over which no plane copper lies across its whole width. The bare length is taken along the track on the layout, with the pair's own clearance holes as plane copper; the split's width on the starting board, along a line across the gap at right angles through the point where the track's centreline crosses its middle. The limit is hard, with 0.01 mm for rounding.
+
+  Fail: a place where a track is over a void, or a stretch where neither adjacent layer has plane copper across the track's whole width. Fail: a crossing of a split for which one of the three does not hold. A stretch inside an opening that the starting board's planes have, as This board names it, is not judged.
+- **R6. Stubs.** The pair rule "Stubs" of general-preferences.md. Fail: as that rule says.
+- **R7. Protection ground return.** From each ground pad of the protection array, the copper to the nearest via that reaches a ground plane is no longer than the figure This board gives (the published layout's own), from pad centre to via centre. A via inside the pad meets it. Fail: a ground pad whose nearest ground via is farther along the copper than the figure, or a ground pad with no via.
+- **R8. Signal vias.** The two routes of a pair have the same number of vias on each run. No run leaves the layer of its pads more than once: a conductor has at most two vias on a run. Where a pair changes layer, its two vias join the same two layers and stand level with each other, side by side across the pair. Match each via of one conductor with the nearest via of the other conductor on the same run, nearest pairs first; each match is a layer change of the pair. The layers a via joins are those on which a track of its conductor ends in the via. Level is measured on each of the two layers. The pair's direction there is the direction in which its two tracks leave the vias: for each track, counted from its end in the via, its first straight piece at least as long as the track is wide, even where that piece lies inside the via's land (a shorter piece is passed over); where the two tracks leave at different angles, the direction halfway between them. The offset is the distance between the two via centres measured along that direction. On at least one of the two layers, the offset is no more than one via-land diameter (a figure from the board: the diameter of the pair's own via lands, the mean of the two if they differ); with the quarter band of `general-preferences.md`, an offset of up to one and a quarter land diameters passes. A through-hole pad of a part is not a via here. Give the offset of every layer change in a note. Fail: unequal via counts in a pair on any run; a conductor with more than two vias on one run; the two vias of a layer change not joining the same two layers; or two vias whose offset is more than one and a quarter land diameters on both layers.
+- **R9. Bends.** The pair rule "Bends" of general-preferences.md. Fail: as that rule says.
+- **R10. Ground vias at layer changes.** Where a pair changes between two layers that have two different ground planes beside them, a ground via that joins both planes stands within 200 mil (5.08 mm), centre to centre, of each of the pair's two signal vias (a rule of thumb). A layer change that has a supply plane or no plane beside the layer at either end is not judged; give its nearest ground via in a note. A layout with no layer change of the judged kind passes. Fail: a judged layer change with no ground via that joins both planes within that distance of each signal via.
+
+## Notes (reported, not graded)
+
+- **Lengths.** Give the eight route lengths, the four within-pair differences, the three clock-to-data differences and the longest route. This board gives the published layout's longest route for comparison. A carrier-board guide allows 250 mm in all.
+- **Width, gap and impedance.** Give each pair's track width and gap on each layer. The nominal differential impedance of TMDS is 100 Ω. This board says what width and gap the board file's stackup gives for it, and why no gate grades it.
+- **Reference plane.** For each layer a pair uses, say which plane lies beside it and whether it is ground or a supply. The general guides prefer ground; one does not recommend a supply plane, another accepts it with stitching capacitors.
+- **Plane crossings.** For each crossing that passed give the place, the two pieces, the split's width there, each track's bare length, and the gap and the offset between the two tracks or vias. Give the nearest capacitor that joins the two pieces, or each of them to ground: it is the path for whatever part of the signal is not differential, and two guides ask for one at a crossing. Where the board has no such part, say so. Also say where a track's plane is whole but its other adjacent layer has a split or a void under the track.
+- **Layers and vias.** Give the layer sequence and via count of each conductor. One guide recommends taking all four pairs through the same layer changes.

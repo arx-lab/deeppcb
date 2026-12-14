@@ -1,0 +1,53 @@
+name: Verify DeepPCB
+on:
+  workflow_dispatch:
+    inputs:
+      source_build:
+        description: Build the base locally instead of pulling the published digest
+        type: boolean
+        default: true
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Download the selected commit anonymously
+        run: |
+          test "$(uname -m)" = x86_64
+          git init -q .
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch -q --depth=1 https://github.com/arx-lab/deeppcb.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/check_results.py
+      - name: Build all runners without registry credentials
+        env:
+          SOURCE_BUILD: ${{ inputs.source_build }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          if [ "$SOURCE_BUILD" = true ]; then
+            environment/build.sh --from-source
+          else
+            environment/build.sh
+          fi
+      - name: Check binaries and board measurements
+        run: |
+          base=ghcr.io/arx-lab/deeppcb-base:kicad10.0.8
+          test "$(docker run --rm --network none "$base" kicad-cli version)" = 10.0.8
+          for tool in claude:2.1.334 codex:0.177.3 grok:1.0.104; do
+            docker run --rm --network none "deeppcb-$tool" "${tool%:*}" --version
+          done
+          docker run --rm --network none -v "$PWD/verifier:/verifier:ro" "$base" python3 /verifier/tools/tests/test_measure.py
+      - name: Stage an archived layout and generate review plots
+        run: |
+          PYTHONPATH=scripts python3 - <<'PY'
+          from pathlib import Path
+          import run_review
+          layout = Path("rollouts/crystal-osc/gpt-6.2-astra-1/project").resolve()
+          staged = Path("runs/check").resolve()
+          prompt, version = run_review.stage("crystal-osc", layout, staged, False)
+          assert prompt and version["expected_gates"]
+          plots = list((staged / "context/plots").glob("*.png"))
+          assert plots and all(p.stat().st_size for p in plots)
+          print(f"Generated {len(plots)} review plots")
+          PY

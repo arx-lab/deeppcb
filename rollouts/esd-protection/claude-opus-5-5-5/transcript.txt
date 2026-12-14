@@ -1,0 +1,1358 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `glasgow.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 17 parts.
+    
+    One part, J2, is placed and locked: leave it where it is. The other 16 parts stand in rows below the board outline:
+    
+    C91, D17, D22, D23, R60, RN9, RN10, U4, U6, U9, U10, U11, U16, U17, U18, U21
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-opus-5-5, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== MODEL SAYS
+    I'll start by exploring the project structure and the board.
+
+== STEP 1: Bash  List project files and check tools
+    ls -la && ls -la project/ && cat ~/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md 2>/dev/null; which kicad-cli python3 rsvg-convert; kicad-cli --version; python3 -c "import pcbnew; print(pcbnew.Version())"
+   -- result
+    total 8
+    drwxr-xr-x  3 kicad kicad   96 Dec 10 09:53 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x 10 kicad kicad  320 Dec 10 09:53 project
+    total 1220
+    drwxr-xr-x 10 kicad kicad    320 Dec 10 09:53 .
+    drwxr-xr-x  3 kicad kicad     96 Dec 10 09:53 ..
+    -rw-r--r--  1 kicad kicad    124 Dec 10 09:53 fp-lib-table
+    -rw-r--r--  1 kicad kicad  40988 Dec 10 09:53 glasgow-cache.lib
+    -rw-r--r--  1 kicad kicad 199787 Dec 10 09:53 glasgow.kicad_pcb
+    -rw-r--r--  1 kicad kicad  15175 Dec 10 09:53 glasgow.kicad_pro
+    -rw-r--r--  1 kicad kicad 389657 Dec 10 09:53 glasgow.kicad_sch
+    -rw-r--r--  1 kicad kicad 256274 Dec 10 09:53 io_banks.kicad_sch
+    -rw-r--r--  1 kicad kicad 325139 Dec 10 09:53 io_buffer.kicad_sch
+    -rw-r--r--  1 kicad kicad    129 Dec 10 09:53 sym-lib-table
+    /usr/bin/kicad-cli
+    /usr/bin/python3
+    /usr/bin/rsvg-convert
+    10.0.8
+    10.0.8
+
+== STEP 2: Bash  Inspect PCB header and footprints
+    cd /home/workdir/project && cat fp-lib-table sym-lib-table && head -c 6000 glasgow.kicad_pcb && grep -n "(footprint " glasgow.kicad_pcb | head -50
+   -- result
+    (fp_lib_table
+      (lib (name Glasgow)(type KiCad)(uri "$(KIPRJMOD)/../../footprints/Glasgow.pretty")(options "")(descr ""))
+    )
+    (sym_lib_table
+      (lib (name "Glasgow")(type "KiCad")(uri "${KIPRJMOD}/../../symbols/Glasgow.kicad_sym")(options "")(descr ""))
+    )
+    (kicad_pcb
+    	(version 20260206)
+    	(generator "pcbnew")
+    	(generator_version "10.0")
+    	(general
+    		(thickness 1.6)
+    		(legacy_teardrops no)
+    	)
+    	(paper "A4")
+    	(title_block
+    		(title "base board")
+    		(rev "C3")
+    	)
+    	(layers
+    		(0 "F.Cu" signal)
+    		(4 "In1.Cu" power)
+    		(6 "In2.Cu" power)
+    		(2 "B.Cu" signal)
+    		(13 "F.Paste" user)
+    		(15 "B.Paste" user)
+    		(5 "F.SilkS" user "F.Silkscreen")
+    		(7 "B.SilkS" user "B.Silkscreen")
+    		(1 "F.Mask" user)
+    		(3 "B.Mask" user)
+    		(17 "Dwgs.User" user "User.Drawings")
+    		(19 "Cmts.User" user "User.Comments")
+    		(25 "Edge.Cuts" user)
+    		(27 "Margin" user)
+    		(31 "F.CrtYd" user "F.Courtyard")
+    		(29 "B.CrtYd" user "B.Courtyard")
+    		(35 "F.Fab" user)
+    		(33 "B.Fab" user)
+    	)
+    	(setup
+    ... (288 more lines; use --full)
+
+== MODEL SAYS
+    Let me dump the board's details with the pcbnew Python API.
+
+== STEP 3: Bash  Dump board footprints, pads, nets, zones, rules
+    mkdir -p /home/workdir/scripts && cd /home/workdir/project && cat > /home/workdir/scripts/dump.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    print("Bounding box edges:", b.GetBoardEdgesBoundingBox().GetOrigin(), b.GetBoardEdgesBoundingBox().GetEnd())
+    for d in b.GetDrawings():
+        if d.GetLayerName()=="Edge.Cuts":
+            print("EDGE", d.GetShapeTypeName(), pcbnew.ToMM(d.GetStart()), pcbnew.ToMM(d.GetEnd()))
+    print("Copper layers:", b.GetCopperLayerCount())
+    for z in b.Zones():
+        bb=z.GetBoundingBox()
+        print("ZONE", z.GetNetname(), z.GetLayerName(), [pcbnew.ToMM(bb.GetOrigin()), pcbnew.ToMM(bb.GetEnd())], "outline pts", z.Outline().OutlineCount(), "keepout" if z.GetIsRuleArea() else "", z.GetLocalClearance(), z.GetMinThickness(), z.GetPadConnection())
+    for fp in b.GetFootprints():
+        print("FP", fp.GetReference(), fp.GetValue(), fp.GetFPID().GetUniStringLibItemName(), pcbnew.ToMM(fp.GetPosition()), fp.GetOrientationDegrees(), "B" if fp.IsFlipped() else "F", "LOCKED" if fp.IsLocked() else "")
+        bb = fp.GetCourtyard(pcbnew.F_CrtYd).BBox() if not fp.IsFlipped() else fp.GetCourtyard(pcbnew.B_CrtYd).BBox()
+        print("   courtyard", pcbnew.ToMM(bb.GetOrigin()), pcbnew.ToMM(bb.GetEnd()))
+        for p in fp.Pads():
+            print("   pad", p.GetNumber(), p.GetNetname(), pcbnew.ToMM(p.GetPosition()), pcbnew.ToMM(p.GetSize(pcbnew.F_Cu)), p.GetShape(), "TH" if p.GetAttribute()==pcbnew.PAD_ATTRIB_PTH else "SMD", p.GetOrientationDegrees())
+    print("Tracks:", len(b.GetTracks()))
+    ds = b.GetDesignSettings()
+    print("min track", pcbnew.ToMM(ds.m_TrackMinWidth), "min clearance", pcbnew.ToMM(ds.m_MinClearance), "via min", pcbnew.ToMM(ds.m_ViasMinSize), "min drill", pcbnew.ToMM(ds.m_MinThroughDrill), "hole clr", pcbnew.ToMM(ds.m_HoleClearance), "edge clr", pcbnew.ToMM(ds.m_CopperEdgeClearance))
+    for name, nc in b.GetDesignSettings().m_NetSettings.GetNetclasses().items():
+        print("NC", name, pcbnew.ToMM(nc.GetClearance()), pcbnew.ToMM(nc.GetTrackWidth()), pcbnew.ToMM(nc.GetViaDiameter()), pcbnew.ToMM(nc.GetViaDrill()))
+    nc = b.GetDesignSettings().m_NetSettings.GetDefaultNetclass()
+    print("Default NC", pcbnew.ToMM(nc.GetClearance()), pcbnew.ToMM(nc.GetTrackWidth()), pcbnew.ToMM(nc.GetViaDiameter()), pcbnew.ToMM(nc.GetViaDrill()))
+    EOF
+    python3 /home/workdir/scripts/dump.py glasgow.kicad_pcb
+   -- result
+    Exit code 1
+    Bounding box edges: (17087541, 0) (130050000, 120050000)
+    Traceback (most recent call last):
+      File "/home/workdir/scripts/dump.py", line 6, in <module>
+        print("EDGE", d.GetShapeTypeName(), pcbnew.ToMM(d.GetStart()), pcbnew.ToMM(d.GetEnd()))
+                      ^^^^^^^^^^^^^^^^^^
+    AttributeError: 'PCB_SHAPE' object has no attribute 'GetShapeTypeName'
+
+== STEP 4: Bash  Rerun board dump script
+    sed -i 's/d.GetShapeTypeName()/d.ShowShape()/' /home/workdir/scripts/dump.py && python3 /home/workdir/scripts/dump.py glasgow.kicad_pcb
+   -- result
+    Bounding box edges: (13194925, 0) (130050000, 120050000)
+    EDGE Arc (50.0, 75.0) (54.0, 71.0)
+    EDGE Line (50.0, 116.0) (50.0, 75.0)
+    EDGE Line (54.0, 71.0) (126.0, 71.0)
+    EDGE Arc (54.0, 120.0) (50.0, 116.0)
+    EDGE Arc (126.0, 71.0) (130.0, 75.0)
+    EDGE Line (126.0, 120.0) (54.0, 120.0)
+    EDGE Line (130.0, 75.0) (130.0, 116.0)
+    EDGE Arc (130.0, 116.0) (126.0, 120.0)
+    Copper layers: 4
+    ZONE GND F.Cu [(50.0, 71.0), (130.0, 120.0)] outline pts 1  150000 150000 1
+    ZONE +3V3 F.Cu [(50.0, 71.0), (129.989499, 120.0)] outline pts 1  100000 254000 1
+    FP U17 SN74LVC1T45DCKR SOT-363_SC-70-6 (106.895, 133.495) 0.0 F 
+       courtyard (105.25, 132.05) (108.54, 134.94)
+       pad 1 +3V3 (105.945, 132.845) (0.65, 0.4) 4 SMD 0.0
+       pad 2 GND (105.945, 133.495) (0.65, 0.4) 4 SMD 0.0
+       pad 3  (105.945, 134.145) (0.65, 0.4) 4 SMD 0.0
+       pad 4 /IO_Banks/IO_Buffer_A/Y5 (107.845, 134.145) (0.65, 0.4) 4 SMD 0.0
+       pad 5  (107.845, 133.495) (0.65, 0.4) 4 SMD 0.0
+       pad 6 /IO_Banks/VIOA (107.845, 132.845) (0.65, 0.4) 4 SMD 0.0
+    FP U10 SN74LVC1T45DCKR SOT-363_SC-70-6 (92.525, 133.495) 0.0 F 
+       courtyard (90.88, 132.05) (94.17, 134.94)
+       pad 1 +3V3 (91.575, 132.845) (0.65, 0.4) 4 SMD 0.0
+       pad 2 GND (91.575, 133.495) (0.65, 0.4) 4 SMD 0.0
+       pad 3  (91.575, 134.145) (0.65, 0.4) 4 SMD 0.0
+       pad 4 /IO_Banks/IO_Buffer_A/Y6 (93.475, 134.145) (0.65, 0.4) 4 SMD 0.0
+       pad 5  (93.475, 133.495) (0.65, 0.4) 4 SMD 0.0
+       pad 6 /IO_Banks/VIOA (93.475, 132.845) (0.65, 0.4) 4 SMD 0.0
+    FP U9 SN74LVC1T45DCKR SOT-363_SC-70-6 (87.735, 133.495) 0.0 F 
+       courtyard (86.09, 132.05) (89.38, 134.94)
+       pad 1 +3V3 (86.785, 132.845) (0.65, 0.4) 4 SMD 0.0
+       pad 2 GND (86.785, 133.495) (0.65, 0.4) 4 SMD 0.0
+       pad 3  (86.785, 134.145) (0.65, 0.4) 4 SMD 0.0
+       pad 4 /IO_Banks/IO_Buffer_A/Y4 (88.685, 134.145) (0.65, 0.4) 4 SMD 0.0
+       pad 5  (88.685, 133.495) (0.65, 0.4) 4 SMD 0.0
+       pad 6 /IO_Banks/VIOA (88.685, 132.845) (0.65, 0.4) 4 SMD 0.0
+    FP U6 SN74LVC1T45DCKR SOT-363_SC-70-6 (82.945, 133.495) 0.0 F 
+       courtyard (81.3, 132.05) (84.59, 134.94)
+       pad 1 +3V3 (81.995, 132.845) (0.65, 0.4) 4 SMD 0.0
+       pad 2 GND (81.995, 133.495) (0.65, 0.4) 4 SMD 0.0
+    ... (137 more lines; use --full)
+
+== STEP 5: Bash  Inspect zone definitions in PCB file
+    grep -n "(zone" glasgow.kicad_pcb | head; awk '/^\t\(zone/,/^\t\)/' glasgow.kicad_pcb | grep -v "^\t\t\t\t\t(xy" | head -120
+   -- result
+    5649:	(zone
+    6070:	(zone
+    	(zone
+    		(net "GND")
+    		(layer "In1.Cu")
+    		(uuid "873778af-16e9-4640-9e08-5ff715e1886a")
+    		(hatch edge 0.508)
+    		(connect_pads
+    			(clearance 0.15)
+    		)
+    		(min_thickness 0.15)
+    		(fill yes
+    			(thermal_gap 0.5)
+    			(thermal_bridge_width 0.5)
+    			(island_removal_mode 0)
+    		)
+    		(polygon
+    			(pts
+    				(xy 126.191015 71.002343) (xy 126.593283 71.042102) (xy 126.978381 71.119317) (xy 127.354039 71.2339)
+    				(xy 127.716668 71.384757) (xy 128.062755 71.570427) (xy 128.388982 71.78913) (xy 128.692198 72.038751)
+    				(xy 128.969492 72.316896) (xy 129.218181 72.620876) (xy 129.435878 72.947766) (xy 129.62049 73.294428)
+    				(xy 129.770228 73.657504) (xy 129.883665 74.033525) (xy 129.959694 74.418836) (xy 129.997656 74.808984)
+    				(xy 130 74.999983) (xy 130 116.000016) (xy 129.997064 116.201738) (xy 129.957893 116.593304) (xy 129.880682 116.978381)
+    				(xy 129.766094 117.354052) (xy 129.615242 117.716668) (xy 129.429568 118.062761) (xy 129.210869 118.388982)
+    				(xy 128.961248 118.692198) (xy 128.683103 118.969492) (xy 128.379123 119.218181) (xy 128.052233 119.435878)
+    				(xy 127.705571 119.62049) (xy 127.342495 119.770228) (xy 126.966474 119.883665) (xy 126.581163 119.959694)
+    				(xy 126.191015 119.997656) (xy 126 120) (xy 77.63312 120) (xy 77.488783 119.749997) (xy 77.574706 119.599889)
+    				(xy 77.621599 119.484995) (xy 77.63274 119.440929) (xy 77.65 119.2992) (xy 77.648613 118.779629)
+    				(xy 77.63082 118.64942) (xy 77.618434 118.605681) (xy 77.570355 118.491286) (xy 77.54637 118.45133)
+    				(xy 77.471027 118.354195) (xy 77.438435 118.322508) (xy 77.339591 118.24747) (xy 77.299887 118.225292)
+    				(xy 77.185006 118.178403) (xy 77.14093 118.167259) (xy 76.999203 118.15) (xy 75.194024 118.15) (xy 75.170698 118.153694)
+    				(xy 75.078687 118.183591) (xy 75.040245 118.21152) (xy 74.976352 118.299464) (xy 74.961671 118.344648)
+    				(xy 74.961671 118.440238) (xy 74.923611 118.532124) (xy 74.753552 118.702182) (xy 74.546446 118.702182)
+    				(xy 74.376388 118.532125) (xy 74.338328 118.440239) (xy 74.338328 118.344651) (xy 74.323643 118.299457)
+    				(xy 74.25975 118.211517) (xy 74.221307 118.183589) (xy 74.1293 118.153694) (xy 74.105975 118.15)
+    				(xy 72.279646 118.151385) (xy 72.149412 118.16918) (xy 72.105678 118.181564) (xy 71.99128 118.229645)
+    				(xy 71.952246 118.252924) (xy 71.854188 118.328977) (xy 71.822503 118.361571) (xy 71.747455 118.460432)
+    				(xy 71.725299 118.500091) (xy 71.678398 118.615011) (xy 71.667258 118.65907) (xy 71.65 118.800796)
+    				(xy 71.651388 119.320373) (xy 71.66918 119.450582) (xy 71.681563 119.494317) (xy 71.729639 119.608705)
+    				(xy 71.811216 119.750003) (xy 71.666877 120) (xy 53.964302 119.999562) (xy 53.798261 119.997064)
+    ... (82 more lines; use --full)
+
+== STEP 6: Bash  Inspect second zone and file tail
+    sed -n 6070,6095p glasgow.kicad_pcb; grep -n "filled_polygon" glasgow.kicad_pcb | head; grep -c "(xy" glasgow.kicad_pcb; tail -40 glasgow.kicad_pcb
+   -- result
+    	(zone
+    		(net "+3V3")
+    		(layer "In2.Cu")
+    		(uuid "c9f2f38e-db65-4c03-9a0c-704436a38a2d")
+    		(hatch edge 0.508)
+    		(connect_pads
+    			(clearance 0.1)
+    		)
+    		(min_thickness 0.254)
+    		(fill yes
+    			(thermal_gap 0.508)
+    			(thermal_bridge_width 0.508)
+    			(island_removal_mode 0)
+    		)
+    		(polygon
+    			(pts
+    				(xy 121 71.146447) (xy 121 80) (xy 129.807834 79.999768) (xy 129.95425 80.146013) (xy 129.989499 110.85336)
+    				(xy 129.843017 111.00001) (xy 121 111) (xy 121 119.853553) (xy 120.853553 120) (xy 59.146447 120)
+    				(xy 59 119.853553) (xy 58.999999 111) (xy 50.146447 111) (xy 50 110.853553) (xy 50 100.482318) (xy 50.208787 100.332724)
+    				(xy 50.36079 100.382103) (xy 50.501616 100.4) (xy 56.314662 100.398932) (xy 56.439229 100.382098)
+    				(xy 56.476706 100.37161) (xy 56.585142 100.326228) (xy 56.618604 100.306416) (xy 56.711608 100.234512)
+    				(xy 56.738825 100.20669) (xy 56.810047 100.113169) (xy 56.829138 100.079242) (xy 56.873723 99.97048)
+    				(xy 56.883385 99.932754) (xy 56.9 99.798382) (xy 56.898932 91.185337) (xy 56.882098 91.060769) (xy 56.87161 91.023292)
+    				(xy 56.826228 90.914856) (xy 56.806404 90.881377) (xy 56.734511 90.788389) (xy 56.706692 90.761174)
+    				(xy 56.613156 90.689942) (xy 56.579254 90.670866) (xy 56.470481 90.626274) (xy 56.43278 90.616618)
+    				(xy 56.298387 90.6) (xy 50.485352 90.601064) (xy 50.360782 90.617897) (xy 50.208753 90.667262) (xy 50 90.517665)
+    5705:		(filled_polygon
+    6132:		(filled_polygon
+    859
+    				(xy 104.492939 74.54228) (xy 104.383458 74.706131) (xy 104.308044 74.888191) (xy 104.2696 75.081463)
+    				(xy 103.730399 75.081463) (xy 103.691956 74.888194) (xy 103.616543 74.706133) (xy 103.507062 74.542282)
+    				(xy 103.50706 74.54228) (xy 103.507055 74.542274) (xy 103.367725 74.402944) (xy 103.367719 74.402939)
+    				(xy 103.203868 74.293458) (xy 103.203869 74.293458) (xy 103.203867 74.293457) (xy 103.128457 74.26222)
+    				(xy 103.021808 74.218044) (xy 102.828536 74.1796) (xy 102.828531 74.1796) (xy 102.631469 74.1796)
+    				(xy 102.631463 74.1796) (xy 102.438191 74.218044) (xy 102.256131 74.293458) (xy 102.09228 74.402939)
+    				(xy 102.092274 74.402944) (xy 101.952944 74.542274) (xy 101.952939 74.54228) (xy 101.843458 74.706131)
+    				(xy 101.768044 74.888191) (xy 101.7296 75.081463) (xy 101.190399 75.081463) (xy 101.151956 74.888194)
+    				(xy 101.076543 74.706133) (xy 100.967062 74.542282) (xy 100.96706 74.54228) (xy 100.967055 74.542274)
+    				(xy 100.827725 74.402944) (xy 100.827719 74.402939) (xy 100.663868 74.293458) (xy 100.663869 74.293458)
+    				(xy 100.663867 74.293457) (xy 100.588457 74.26222) (xy 100.481808 74.218044) (xy 100.288536 74.1796)
+    ... (29 more lines; use --full)
+
+== STEP 7: Bash  Show project design rules and net settings
+    python3 -c "
+    import json
+    d=json.load(open('glasgow.kicad_pro'))
+    print(json.dumps(d['board']['design_settings'], indent=1)[:5000])
+    print(json.dumps(d.get('net_settings',{}), indent=1)[:3000])
+    "
+   -- result
+    {
+     "defaults": {
+      "apply_defaults_to_fp_barcodes": false,
+      "apply_defaults_to_fp_dimensions": false,
+      "apply_defaults_to_fp_fields": false,
+      "apply_defaults_to_fp_shapes": false,
+      "apply_defaults_to_fp_text": false,
+      "board_outline_line_width": 0.1,
+      "copper_line_width": 0.15,
+      "copper_text_italic": false,
+      "copper_text_size_h": 1.5,
+      "copper_text_size_v": 1.5,
+      "copper_text_thickness": 0.3,
+      "copper_text_upright": false,
+      "courtyard_line_width": 0.05,
+      "dimension_precision": 4,
+      "dimension_units": 3,
+      "dimensions": {
+       "arrow_length": 1270000,
+       "extension_offset": 500000,
+       "keep_text_aligned": true,
+       "suppress_zeroes": false,
+       "text_position": 0,
+       "units_format": 1
+      },
+      "fab_line_width": 0.1,
+      "fab_text_italic": false,
+      "fab_text_size_h": 1.0,
+      "fab_text_size_v": 1.0,
+      "fab_text_thickness": 0.15,
+      "fab_text_upright": false,
+      "other_line_width": 0.1,
+      "other_text_italic": false,
+      "other_text_size_h": 1.0,
+      "other_text_size_v": 1.0,
+      "other_text_thickness": 0.15,
+      "other_text_upright": false,
+      "pads": {
+       "drill": 0.6,
+       "height": 1.2,
+    ... (165 more lines; use --full)
+
+== MODEL SAYS
+    Let me render the board as it stands now.
+
+== STEP 8: Bash  Render current board layers to PNG
+    cd /home/workdir && mkdir -p renders/initial && cd renders/initial && kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o ./ /home/workdir/project/glasgow.kicad_pcb && for f in *.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done; ls; kicad-cli pcb export svg --mode-single --layers F.Cu,F.SilkS,F.Fab,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o all.svg /home/workdir/project/glasgow.kicad_pcb && rsvg-convert -h 1500 -b white all.svg -o all.png
+   -- result
+    Plotted to './glasgow-F_Cu.svg'.
+    Plotted to './glasgow-In1_Cu.svg'.
+    Plotted to './glasgow-In2_Cu.svg'.
+    Plotted to './glasgow-B_Cu.svg'.
+    Done.
+    glasgow-B_Cu.png
+    glasgow-B_Cu.svg
+    glasgow-F_Cu.png
+    glasgow-F_Cu.svg
+    glasgow-In1_Cu.png
+    glasgow-In1_Cu.svg
+    glasgow-In2_Cu.png
+    glasgow-In2_Cu.svg
+    Plotted to 'all.svg'.
+    Done.
+
+== STEP 9: Read  /home/workdir/renders/initial/all.png
+    {
+      "file_path": "/home/workdir/renders/initial/all.png"
+    }
+   -- result
+    [image]
+
+== STEP 10: Read  /home/workdir/renders/initial/glasgow-In2_Cu.png
+    {
+      "file_path": "/home/workdir/renders/initial/glasgow-In2_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 11: Read  /home/workdir/renders/initial/glasgow-In1_Cu.png
+    {
+      "file_path": "/home/workdir/renders/initial/glasgow-In1_Cu.png"
+    }
+   -- result
+    [image]
+
+== MODEL SAYS
+    The inner layers hold the planes: In1.Cu is GND and In2.Cu is +3V3. Next I'll check the zone outlines for holes and look at the schematic for the pin functions.
+
+== STEP 12: Bash  Check zone holes, net names, schematic symbols
+    cd /home/workdir/project && python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('glasgow.kicad_pcb')
+    for z in b.Zones():
+        o = z.Outline()
+        print(z.GetNetname(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "outlines", o.OutlineCount(), "holes", [o.HoleCount(i) for i in range(o.OutlineCount())], "pts", o.TotalVertices())
+        print(" connection", z.GetPadConnection(), "minthk", pcbnew.ToMM(z.GetMinThickness()), "thermal gap", pcbnew.ToMM(z.GetThermalReliefGap()), "spoke", pcbnew.ToMM(z.GetThermalReliefSpokeWidth()), "clear", pcbnew.ToMM(z.GetLocalClearance() or 0))
+    print([n for n in b.GetNetsByName().keys()])
+    EOF
+    grep -o 'lib_id "[^"]*"' io_buffer.kicad_sch | sort | uniq -c | head -30
+   -- result
+    GND ['In1.Cu'] outlines 1 holes [0] pts 158
+     connection 1 minthk 0.15 thermal gap 0.5 spoke 0.5 clear 0.15
+    +3V3 ['In2.Cu'] outlines 1 holes [1] pts 179
+     connection 1 minthk 0.254 thermal gap 0.508 spoke 0.508 clear 0.1
+    [wxString(''), wxString('+3V3'), wxString('/IO_Banks/IO_Buffer_A/VSENSE'), wxString('/IO_Banks/IO_Buffer_A/Y0'), wxString('/IO_Banks/IO_Buffer_A/Y1'), wxString('/IO_Banks/IO_Buffer_A/Y2'), wxString('/IO_Banks/IO_Buffer_A/Y3'), wxString('/IO_Banks/IO_Buffer_A/Y4'), wxString('/IO_Banks/IO_Buffer_A/Y5'), wxString('/IO_Banks/IO_Buffer_A/Y6'), wxString('/IO_Banks/IO_Buffer_A/Y7'), wxString('/IO_Banks/IO_Buffer_A/Z0'), wxString('/IO_Banks/IO_Buffer_A/Z1'), wxString('/IO_Banks/IO_Buffer_A/Z2'), wxString('/IO_Banks/IO_Buffer_A/Z3'), wxString('/IO_Banks/IO_Buffer_A/Z4'), wxString('/IO_Banks/IO_Buffer_A/Z5'), wxString('/IO_Banks/IO_Buffer_A/Z6'), wxString('/IO_Banks/IO_Buffer_A/Z7'), wxString('/IO_Banks/VIOA'), wxString('GND'), wxString('Net-(C91-Pad2)')]
+          1 lib_id "Analog_ADC:INA233"
+          1 lib_id "Analog_DAC:DAC081C081CIMK"
+          1 lib_id "Connector:TestPoint"
+          2 lib_id "Connector_Generic:Conn_01x08"
+          1 lib_id "Connector_Generic:Conn_02x10_Odd_Even"
+         26 lib_id "Device:C"
+          1 lib_id "Device:D_Zener"
+          1 lib_id "Device:LED"
+         15 lib_id "Device:R"
+          6 lib_id "Device:R_Pack04"
+          1 lib_id "Diode:BAT54CW"
+          1 lib_id "Glasgow:PCA6408APW"
+          2 lib_id "Glasgow:SP3012-06UTG"
+          8 lib_id "Logic_LevelTranslator:SN74LVC1T45DCK"
+          1 lib_id "Regulator_Linear:TPS73101DBV"
+         13 lib_id "power:+3.3V"
+          1 lib_id "power:+5V"
+         44 lib_id "power:GND"
+          1 lib_id "power:PWR_FLAG"
+
+== STEP 13: Bash  Get coordinates of the hole in the +3V3 zone
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('glasgow.kicad_pcb')
+    z=[z for z in b.Zones() if z.GetNetname()=='+3V3'][0]
+    h=z.Outline().Hole(0,0)
+    pts=[pcbnew.ToMM(h.CPoint(i)) for i in range(h.PointCount())]
+    xs=[p[0] for p in pts]; ys=[p[1] for p in pts]
+    print(min(xs),max(xs),min(ys),max(ys)); print(pts[:30])
+    EOF
+   -- result
+    78.25 85.4 93.8 99.3
+    [(81.819832, 93.803842), (81.757707, 93.829575), (81.729575, 93.857707), (81.703842, 93.919832), (81.7, 93.939149), (81.7, 95.389554), (81.703843, 95.408875), (81.725732, 95.461719), (81.736675, 95.478095), (81.96194, 95.70336), (82.0, 95.795246), (82.0, 96.004751), (81.961941, 96.096635), (81.836674, 96.221904), (81.82573, 96.238284), (81.803843, 96.291124), (81.8, 96.310445), (81.8, 96.393871), (81.803843, 96.413192), (81.829573, 96.475311), (81.89131, 96.537047), (81.914717, 96.569427), (81.93249, 96.604726), (81.944378, 96.641625), (81.950443, 96.679959), (81.950562, 96.718494), (81.944593, 96.757792), (81.93208, 96.79646), (81.913824, 96.831944), (81.890923, 96.863334)]
+
+== MODEL SAYS
+    The +3V3 plane has a hole at x 78.25–85.4, y 93.8–99.3, so no +3V3 vias go there. Before I write the placement and routing script, I'll back up the original board.
+
+== STEP 14: Bash  Back up board and inspect via API methods
+    mkdir -p /home/workdir/backup && cp /home/workdir/project/glasgow.kicad_pcb /home/workdir/backup/glasgow.kicad_pcb.orig && python3 -c "
+    import pcbnew
+    print([m for m in dir(pcbnew.PCB_VIA) if 'Width' in m or 'Drill' in m or 'Layer' in m][:40])
+    print([m for m in dir(pcbnew.FOOTPRINT) if 'Orient' in m])
+    "
+   -- result
+    ['BoardCopperLayerCount', 'BoardLayerCount', 'BoardLayerSet', 'BottomLayer', 'ClearSecondaryDrillSize', 'ClearTertiaryDrillSize', 'ClearZoneLayerOverrides', 'FlashLayer', 'GetBottomBackdrillLayer', 'GetDrill', 'GetDrillConstraint', 'GetDrillValue', 'GetFrontWidth', 'GetLayer', 'GetLayerName', 'GetLayerSet', 'GetOutermostConnectedLayers', 'GetPrimaryDrillCapped', 'GetPrimaryDrillCappedFlag', 'GetPrimaryDrillEndLayer', 'GetPrimaryDrillFilled', 'GetPrimaryDrillFilledFlag', 'GetPrimaryDrillShape', 'GetPrimaryDrillSize', 'GetPrimaryDrillStartLayer', 'GetSecondaryDrillEndLayer', 'GetSecondaryDrillShape', 'GetSecondaryDrillSize', 'GetSecondaryDrillStartLayer', 'GetTeardropBestWidthRatio', 'GetTeardropMaxTrackWidth', 'GetTeardropMaxWidth', 'GetTertiaryDrillEndLayer', 'GetTertiaryDrillShape', 'GetTertiaryDrillSize', 'GetTertiaryDrillStartLayer', 'GetTopBackdrillLayer', 'GetWidth', 'GetWidthConstraint', 'GetZoneLayerOverride']
+    ['GetOrientation', 'GetOrientationDegrees', 'SetOrientation', 'SetOrientationDegrees']
+
+== MODEL SAYS
+    Now I'll write the placement and routing script. All geometry is explicit and derived from the pad positions after placement.
+
+== STEP 15: Write  /home/workdir/scripts/build.py
+    #!/usr/bin/env python3
+    """Place the 16 loose parts on glasgow.kicad_pcb and route all connections.
+    
+    Usage: build.py <original.kicad_pcb> <output.kicad_pcb>
+    
+    Layer use:
+      F.Cu   - all signals, short power stubs, VIOA bus under the buffer row
+      In1.Cu - GND plane (existing zone)
+      In2.Cu - +3V3 plane (existing zone)
+      B.Cu   - VIOA trunk from J2 pin 2 to the ESD array and the buffer-row bus
+    """
+    import sys
+    import pcbnew
+    
+    SRC, DST = sys.argv[1], sys.argv[2]
+    board = pcbnew.LoadBoard(SRC)
+    MM = pcbnew.FromMM
+    
+    
+    def P(x, y):
+        return pcbnew.VECTOR2I(MM(x), MM(y))
+    
+    
+    def fp(ref):
+        return board.FindFootprintByReference(ref)
+    
+    
+    def pad(ref, num):
+        for p in fp(ref).Pads():
+            if p.GetNumber() == str(num):
+                v = p.GetPosition()
+                return (pcbnew.ToMM(v.x), pcbnew.ToMM(v.y))
+        raise KeyError((ref, num))
+    
+    
+    def net(name):
+        n = board.FindNet(name)
+        assert n is not None, name
+        return n
+    
+    
+    NETS = {
+        'GND': 'GND', '3V3': '+3V3', 'VIOA': '/IO_Banks/VIOA',
+        'VSENSE': '/IO_Banks/IO_Buffer_A/VSENSE', 'VBUS': 'Net-(C91-Pad2)',
+    }
+    for i in range(8):
+        NETS['Y%d' % i] = '/IO_Banks/IO_Buffer_A/Y%d' % i
+        NETS['Z%d' % i] = '/IO_Banks/IO_Buffer_A/Z%d' % i
+    
+    LAYERS = {'F': pcbnew.F_Cu, 'B': pcbnew.B_Cu}
+    
+    
+    def track(pts, width, netkey, layer='F'):
+        n = net(NETS[netkey])
+        for a, b in zip(pts, pts[1:]):
+            if abs(a[0] - b[0]) < 1e-6 and abs(a[1] - b[1]) < 1e-6:
+                continue
+            t = pcbnew.PCB_TRACK(board)
+            t.SetStart(P(*a))
+            t.SetEnd(P(*b))
+            t.SetWidth(MM(width))
+            t.SetLayer(LAYERS[layer])
+            t.SetNet(n)
+            board.Add(t)
+    
+    
+    def via(pos, netkey, dia=0.6, drill=0.3):
+        v = pcbnew.PCB_VIA(board)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetPosition(P(*pos))
+        v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+        v.SetWidth(MM(dia))
+        v.SetDrill(MM(drill))
+        v.SetNet(net(NETS[netkey]))
+        board.Add(v)
+    
+    
+    # --------------------------------------------------------------------------
+    # Placement
+    # --------------------------------------------------------------------------
+    # Signal chain per channel, top to bottom:
+    #   J2 Zn (y=77.72) -> ESD array D22/D23 (flow-through) -> 33R array RN9/RN10
+    #   -> Yn -> SN74LVC1T45 B-port (pad 4) in a row of 8.
+    J2_Z_X = [pad('J2', 3 + 2 * i)[0] for i in range(8)]       # Z0..Z7 pin x
+    GRP_MID = [sum(J2_Z_X[0:4]) / 4, sum(J2_Z_X[4:8]) / 4]     # 98.92, 109.08
+    
+    D_Y = 84.0          # ESD array centre y
+    RN_Y = 86.4         # resistor array centre y
+    BUF_Y = 96.5        # buffer row centre y
+    BUF_PITCH = 3.81
+    ROW_MID = (GRP_MID[0] + GRP_MID[1]) / 2
+    
+    placement = {
+        # ref: (x, y, orientation)
+        'D22': (GRP_MID[0] - 0.75, D_Y, 270),   # Z0..Z3 channels at x0+0..1.5
+        'D23': (GRP_MID[1] - 0.75, D_Y, 270),
+        'RN9': (GRP_MID[0], RN_Y, 90),           # Z pads on top, Y pads below
+        'RN10': (GRP_MID[1], RN_Y, 90),
+        # VSENSE / supply monitor cluster, left of J2
+        'D17': (83.6, 77.72, 180),               # cathode (pad 1) toward J2
+        'R60': (86.2, 79.6, 90),                 # pad 2 (VSENSE) on top
+        'C91': (86.2, 81.6, 90),                 # pad 2 (VBUS) on top
+        'U21': (80.5, 80.6, 0),
+    }
+    BUF_REFS = ['U4', 'U11', 'U6', 'U16', 'U9', 'U17', 'U10', 'U18']   # Y0..Y7
+    buf_ypad_x = [ROW_MID + BUF_PITCH * (i - 3.5) for i in range(8)]
+    for i, ref in enumerate(BUF_REFS):
+        # orientation 180: pad4 (B/Y) top-left, pad6 (VCCB) bottom-left,
+        # pad2 (GND) mid-right, pad1 (VCCA) bottom-right
+        placement[ref] = (buf_ypad_x[i] + 0.95, BUF_Y, 180)
+    
+    for ref, (x, y, rot) in placement.items():
+        f = fp(ref)
+        assert not f.IsLocked(), ref
+        f.SetPosition(P(x, y))
+        f.SetOrientationDegrees(rot)
+    
+    # sanity: check the buffer pin mapping
+    for i, ref in enumerate(BUF_REFS):
+        assert fp(ref).FindPadByNumber('4').GetNetname() == NETS['Y%d' % i], ref
+    
+    # --------------------------------------------------------------------------
+    # Routing
+    # --------------------------------------------------------------------------
+    SIG_W = 0.2
+    PWR_W = 0.3
+    
+    # --- J2 -> ESD arrays: vertical, 45 deg fan-in, vertical into top pads ----
+    FAN_Y = 79.2
+    esd = {0: 'D22', 1: 'D22', 2: 'D22', 3: 'D22', 4: 'D23', 5: 'D23', 6: 'D23', 7: 'D23'}
+    # top pad / bottom pad of each channel after rotation (pad numbers)
+    ESD_TOP = {0: 4, 1: 3, 2: 2, 3: 1}
+    ESD_BOT = {0: 11, 1: 12, 2: 13, 3: 14}
+    RN_Z = {0: 8, 1: 7, 2: 6, 3: 5}
+    RN_Y = {0: 1, 1: 2, 2: 3, 3: 4}
+    for i in range(8):
+        k = i % 4
+        sx, sy = pad('J2', 3 + 2 * i)
+        tx, ty = pad(esd[i], ESD_TOP[k])
+        dx = abs(tx - sx)
+        track([(sx, sy), (sx, FAN_Y), (tx, FAN_Y + dx), (tx, ty)], SIG_W, 'Z%d' % i)
+        # flow-through across the ESD array
+        bx, by = pad(esd[i], ESD_BOT[k])
+        track([(tx, ty), (bx, by)], SIG_W, 'Z%d' % i)
+        # ESD bottom pad -> resistor array Z pad
+        rn = 'RN9' if i < 4 else 'RN10'
+        rx, ry = pad(rn, RN_Z[k])
+        track([(bx, by), (rx, ry)], SIG_W, 'Z%d' % i)
+    
+    # --- resistor arrays -> buffers: vertical, 45 deg fan-out, vertical -------
+    FANOUT_Y = RN_Y + 1.1 if isinstance(RN_Y, float) else None
+    FANOUT_Y = 86.4 + 1.1
+    for i in range(8):
+        rn = 'RN9' if i < 4 else 'RN10'
+        sx, sy = pad(rn, RN_Y[i % 4])
+        tx, ty = pad(BUF_REFS[i], 4)
+        dx = abs(tx - sx)
+        track([(sx, sy), (sx, FANOUT_Y), (tx, FANOUT_Y + dx), (tx, ty)], SIG_W, 'Y%d' % i)
+    
+    # --- ESD array GND and VIOA pads ------------------------------------------
+    for ref in ('D22', 'D23'):
+        gt, gb = pad(ref, 5), pad(ref, 10)
+        track([gt, gb], SIG_W, 'GND')
+        gv = (gb[0] - 0.27, gb[1] + 0.725)
+        track([gb, gv], SIG_W, 'GND')
+        via(gv, 'GND')
+    
+    # D22 pads 6..9 are VIOA (spare channels tied to the rail)
+    p6, p7, p8, p9 = (pad('D22', n) for n in (6, 7, 8, 9))
+    track([p7, p8], SIG_W, 'VIOA')
+    track([p6, p9], SIG_W, 'VIOA')
+    track([p7, p6], SIG_W, 'VIOA')
+    track([p8, p9], SIG_W, 'VIOA')
+    d22_vioa_via = (p7[0] - 0.77, (p7[1] + p8[1]) / 2)
+    track([d22_vioa_via, (p7[0], d22_vioa_via[1])], SIG_W, 'VIOA')
+    via(d22_vioa_via, 'VIOA')
+    
+    # --- buffers: GND / +3V3 vias, VIOA bus ------------------------------------
+    VIOA_BUS_Y = BUF_Y + 1.8
+    bus_pts = []
+    for i, ref in enumerate(BUF_REFS):
+        cx = placement[ref][0]
+        g = pad(ref, 2)
+        gv = (cx + 1.85, BUF_Y)
+        track([g, gv], PWR_W, 'GND')
+        via(gv, 'GND')
+        v = pad(ref, 1)
+        vv = (cx + 1.85, BUF_Y + 1.0)
+        track([v, vv], PWR_W, '3V3')
+        via(vv, '3V3')
+        p = pad(ref, 6)
+        track([p, (p[0], VIOA_BUS_Y)], PWR_W, 'VIOA')
+        bus_pts.append(p[0])
+    
+    bus_via = (bus_pts[0] - 0.9, VIOA_BUS_Y)
+    track([bus_via, (bus_pts[-1], VIOA_BUS_Y)], 0.4, 'VIOA')
+    via(bus_via, 'VIOA')
+    
+    # --- VIOA trunk on B.Cu ------------------------------------------------------
+    j2_vioa = pad('J2', 2)
+    TRUNK_X = bus_via[0]
+    track([j2_vioa, (TRUNK_X + 1.0, j2_vioa[1]), (TRUNK_X, j2_vioa[1] + 1.0),
+           (TRUNK_X, bus_via[1])], 0.5, 'VIOA', layer='B')
+    track([(TRUNK_X, d22_vioa_via[1]), d22_vioa_via], 0.4, 'VIOA', layer='B')
+    
+    # --- VSENSE / INA233 cluster ----------------------------------------------
+    j2_vs = pad('J2', 1)
+    d17k = pad('D17', 1)
+    track([j2_vs, d17k], 0.25, 'VSENSE')
+    r60_top = pad('R60', 2)
+    track([(r60_top[0], j2_vs[1]), r60_top], 0.25, 'VSENSE')
+    
+    r60_bot = pad('R60', 1)
+    c91_top = pad('C91', 2)
+    track([r60_bot, c91_top], SIG_W, 'VBUS')
+    u21_vbus = pad('U21', 8)
+    track([(r60_bot[0], u21_vbus[1]), u21_vbus], SIG_W, 'VBUS')
+    
+    d17a = pad('D17', 2)
+    gv = (d17a[0] - 1.25, d17a[1])
+    track([d17a, gv], PWR_W, 'GND')
+    via(gv, 'GND')
+    
+    c91_gnd = pad('C91', 1)
+    gv = (c91_gnd[0], c91_gnd[1] + 0.9)
+    track([c91_gnd, gv], PWR_W, 'GND')
+    via(gv, 'GND')
+    
+    u1, u2 = pad('U21', 1), pad('U21', 2)
+    track([u1, u2], SIG_W, 'GND')
+    gv = (u1[0] - 1.7, u1[1])
+    track([u1, gv], SIG_W, 'GND')
+    via(gv, 'GND')
+    
+    u7 = pad('U21', 7)
+    gv = (u7[0] + 1.6, u7[1] + 0.35)
+    track([u7, (u7[0] + 1.0, u7[1]), gv], SIG_W, 'GND')
+    via(gv, 'GND')
+    
+    u6 = pad('U21', 6)
+    pv = (u6[0] + 1.3, u6[1] + 1.0)
+    track([u6, (u6[0] + 0.8, u6[1]), (u6[0] + 1.3, u6[1] + 0.5), pv], PWR_W, '3V3')
+    via(pv, '3V3')
+    
+    # --------------------------------------------------------------------------
+    filler = pcbnew.ZONE_FILLER(board)
+    filler.Fill(board.Zones())
+    board.Save(DST)
+    print('saved', DST)
+   -- result
+    File created successfully at: /home/workdir/scripts/build.py (file state is current in your context — no need to Read it back)
+
+== MODEL SAYS
+    I reused the name `RN_Y` for two different things. Fixing that before running:
+
+== STEP 16: Bash  Fix variable clash, build board, run DRC
+    cd /home/workdir/scripts && python3 - <<'EOF'
+    s=open('build.py').read()
+    s=s.replace("RN_Y = {0: 1, 1: 2, 2: 3, 3: 4}","RN_YPAD = {0: 1, 1: 2, 2: 3, 3: 4}")
+    s=s.replace("FANOUT_Y = RN_Y + 1.1 if isinstance(RN_Y, float) else None\nFANOUT_Y = 86.4 + 1.1","FANOUT_Y = RN_Y + 1.1")
+    s=s.replace("sx, sy = pad(rn, RN_Y[i % 4])","sx, sy = pad(rn, RN_YPAD[i % 4])")
+    open('build.py','w').write(s)
+    EOF
+    grep -n "RN_Y" build.py; cd /home/workdir && python3 scripts/build.py backup/glasgow.kicad_pcb.orig project/glasgow.kicad_pcb && kicad-cli pcb drc --severity-all --schematic-parity -o /home/workdir/drc.rpt project/glasgow.kicad_pcb; grep -E "^\[|^  " /home/workdir/drc.rpt | head -80; grep -E "Found|violations|unconnected" /home/workdir/drc.rpt
+   -- result
+    Exit code 2
+    88:RN_Y = 86.4         # resistor array centre y
+    97:    'RN9': (GRP_MID[0], RN_Y, 90),           # Z pads on top, Y pads below
+    98:    'RN10': (GRP_MID[1], RN_Y, 90),
+    135:RN_YPAD = {0: 1, 1: 2, 2: 3, 3: 4}
+    151:FANOUT_Y = RN_Y + 1.1
+    154:    sx, sy = pad(rn, RN_YPAD[i % 4])
+    Traceback (most recent call last):
+      File "/home/workdir/scripts/build.py", line 84, in <module>
+        J2_Z_X = [pad('J2', 3 + 2 * i)[0] for i in range(8)]       # Z0..Z7 pin x
+                  ~~~^^^^^^^^^^^^^^^^^
+      File "/home/workdir/scripts/build.py", line 29, in pad
+        for p in fp(ref).Pads():
+                 ~~^^^^^
+      File "/home/workdir/scripts/build.py", line 25, in fp
+        return board.FindFootprintByReference(ref)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    AttributeError: 'NoneType' object has no attribute 'FindFootprintByReference'
+    ugrep: warning: /home/workdir/drc.rpt: No such file or directory
+    ugrep: warning: /home/workdir/drc.rpt: No such file or directory
+
+== MODEL SAYS
+    `LoadBoard` returned None because the backup's file extension isn't `.kicad_pcb`. I'll rename the backup.
+
+== STEP 17: Bash  Build board from backup and run DRC
+    cd /home/workdir && mv backup/glasgow.kicad_pcb.orig backup/glasgow_orig.kicad_pcb && python3 scripts/build.py backup/glasgow_orig.kicad_pcb project/glasgow.kicad_pcb && kicad-cli pcb drc --severity-all --schematic-parity -o /home/workdir/drc.rpt project/glasgow.kicad_pcb; grep -E "Found|violations|unconnected" /home/workdir/drc.rpt
+   -- result
+    saved project/glasgow.kicad_pcb
+    Found 26 violations
+    Found 0 unconnected items
+    Found 247 schematic parity issues
+    Saved DRC Report to /home/workdir/drc.rpt
+    ** Found 26 DRC violations **
+    ** Found 0 unconnected pads **
+    ** Found 247 Footprint errors **
+    [net_conflict]: Pad missing net given by schematic (unconnected-(D23-N{slash}C-Pad6))
+    [net_conflict]: Pad missing net given by schematic (unconnected-(D23-N{slash}C-Pad7))
+    [net_conflict]: Pad missing net given by schematic (unconnected-(D23-Ch6-Pad8))
+    [net_conflict]: Pad missing net given by schematic (unconnected-(D23-Ch5-Pad9))
+    [net_conflict]: Pad missing net given by schematic (unconnected-(J2-Pin_19-Pad19))
+    [net_conflict]: Pad missing net given by schematic (unconnected-(J2-Pin_20-Pad20))
+
+== MODEL SAYS
+    No unconnected items on the first pass. The 247 schematic-parity issues are expected, since the schematic covers the whole design and only 17 parts are on this board. Here are the 26 DRC violations:
+
+== STEP 18: Bash  Show DRC violation details
+    kicad-cli pcb drc --severity-all -o drc.rpt project/glasgow.kicad_pcb >/dev/null; sed -n '1,400p' drc.rpt | grep -v "^$" | head -150
+   -- result
+    ** Drc report for glasgow.kicad_pcb **
+    ** Created on 2026-12-10T10:01:35 **
+    ** Report includes: Errors, Warnings, Exclusions **
+    ** Found 26 DRC violations **
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1536 mm)
+        Local override; error
+        @(98.6700 mm, 87.5000 mm): Track [/IO_Banks/IO_Buffer_A/Y1] on F.Cu, length 5.9326 mm
+        @(99.1700 mm, 87.5000 mm): Track [/IO_Banks/IO_Buffer_A/Y2] on F.Cu, length 1.2516 mm
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1536 mm)
+        Local override; error
+        @(98.6700 mm, 86.9000 mm): Track [/IO_Banks/IO_Buffer_A/Y1] on F.Cu, length 0.6000 mm
+        @(99.1700 mm, 87.5000 mm): Track [/IO_Banks/IO_Buffer_A/Y2] on F.Cu, length 1.2516 mm
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1536 mm)
+        Local override; error
+        @(98.2850 mm, 88.3850 mm): Track [/IO_Banks/IO_Buffer_A/Y2] on F.Cu, length 7.4650 mm
+        @(98.6700 mm, 87.5000 mm): Track [/IO_Banks/IO_Buffer_A/Y1] on F.Cu, length 5.9326 mm
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1536 mm)
+        Local override; error
+        @(109.3300 mm, 87.5000 mm): Track [/IO_Banks/IO_Buffer_A/Y6] on F.Cu, length 5.9326 mm
+        @(109.7150 mm, 88.3850 mm): Track [/IO_Banks/IO_Buffer_A/Y5] on F.Cu, length 7.4650 mm
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1980 mm)
+        Local override; error
+        @(97.1700 mm, 84.5750 mm): Pad 9 [/IO_Banks/VIOA] of D22 on F.Cu
+        @(97.4000 mm, 85.3000 mm): Via [GND] on F.Cu - B.Cu
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1536 mm)
+        Local override; error
+        @(108.8300 mm, 87.5000 mm): Track [/IO_Banks/IO_Buffer_A/Y5] on F.Cu, length 1.2516 mm
+        @(109.3300 mm, 86.9000 mm): Track [/IO_Banks/IO_Buffer_A/Y6] on F.Cu, length 0.6000 mm
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1980 mm)
+        Local override; error
+        @(107.3300 mm, 84.5750 mm): Pad 9 [<no net>] of D23 on F.Cu
+        @(107.5600 mm, 85.3000 mm): Via [GND] on F.Cu - B.Cu
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1701 mm)
+        Local override; error
+        @(97.6700 mm, 84.5750 mm): Track [GND] on F.Cu, length 0.7736 mm
+        @(97.1700 mm, 84.5750 mm): Pad 9 [/IO_Banks/VIOA] of D22 on F.Cu
+    [clearance]: Clearance violation ( clearance 0.2000 mm; actual 0.1701 mm)
+        Local override; error
+        @(107.8300 mm, 84.5750 mm): Track [GND] on F.Cu, length 0.7736 mm
+        @(107.3300 mm, 84.5750 mm): Pad 9 [<no net>] of D23 on F.Cu
+    ... (60 more lines; use --full)
+
+== MODEL THINKS
+    Most of the log entries are environmental warnings, and the real problem is clearance errors that require 0.2 mm via a local override instead of the netclass's 0.15 mm. I'm tracking down where that override comes from.
+    
+
+== STEP 19: Bash  Find local clearance overrides in board file
+    cd /home/workdir/project && grep -n "clearance" glasgow.kicad_pcb | grep -v "solder\|zone_connect" | sort | uniq -c | sort -rn | head -20; ls; grep -n "(clearance" glasgow.kicad_pcb | head
+   -- result
+          1 7300:			(clearance 0.1)
+          1 6775:			(clearance 0.15)
+          1 100:		(pad_to_mask_clearance 0)
+    fp-lib-table
+    glasgow-cache.lib
+    glasgow.kicad_pcb
+    glasgow.kicad_prl
+    glasgow.kicad_pro
+    glasgow.kicad_sch
+    io_banks.kicad_sch
+    io_buffer.kicad_sch
+    sym-lib-table
+    6775:			(clearance 0.15)
+    7300:			(clearance 0.1)
+
+== STEP 20: Bash  Check project file netclass after save
+    ls -la; python3 -c "
+    import json
+    d=json.load(open('glasgow.kicad_pro'))
+    print(json.dumps(d.get('net_settings',{}), indent=1)[:1500])
+    print(d['board']['design_settings']['rules'])
+    "; cat glasgow.kicad_prl | head -30
+   -- result
+    total 1268
+    drwxr-xr-x 11 kicad kicad    352 Dec 10 10:01 .
+    drwxr-xr-x  7 kicad kicad    224 Dec 10 10:01 ..
+    -rw-r--r--  1 kicad kicad    124 Dec 10 09:53 fp-lib-table
+    -rw-r--r--  1 kicad kicad  40988 Dec 10 09:53 glasgow-cache.lib
+    -rw-r--r--  1 kicad kicad 249797 Dec 10 10:01 glasgow.kicad_pcb
+    -rw-r--r--  1 kicad kicad   2294 Dec 10 09:53 glasgow.kicad_prl
+    -rw-r--r--  1 kicad kicad   9690 Dec 10 10:01 glasgow.kicad_pro
+    -rw-r--r--  1 kicad kicad 389657 Dec 10 09:53 glasgow.kicad_sch
+    -rw-r--r--  1 kicad kicad 256274 Dec 10 09:53 io_banks.kicad_sch
+    -rw-r--r--  1 kicad kicad 325139 Dec 10 09:53 io_buffer.kicad_sch
+    -rw-r--r--  1 kicad kicad    129 Dec 10 09:53 sym-lib-table
+    {
+     "classes": [
+      {
+       "bus_width": 12,
+       "clearance": 0.2,
+       "diff_pair_gap": 0.25,
+       "diff_pair_via_gap": 0.25,
+       "diff_pair_width": 0.2,
+       "line_style": 0,
+       "microvia_diameter": 0.3,
+       "microvia_drill": 0.1,
+       "name": "Default",
+       "pcb_color": "rgba(0, 0, 0, 0.000)",
+       "priority": 2147483647,
+       "schematic_color": "rgba(0, 0, 0, 0.000)",
+       "track_width": 0.2,
+       "tuning_profile": "",
+       "via_diameter": 0.6,
+       "via_drill": 0.3,
+       "wire_width": 6
+      }
+     ],
+     "meta": {
+      "version": 5
+     },
+     "net_colors": {},
+     "netclass_assignments": {},
+     "netclass_patterns": []
+    ... (32 more lines; use --full)
+
+== MODEL THINKS
+    Saving through the pcbnew API overwrote glasgow.kicad_pro with default settings, because I loaded the board from a backup folder with no project file beside it. I hadn't backed up the .kicad_pro, so I'm searching the system for another copy.
+    
+
+== STEP 21: Bash  Search filesystem for other copies of project file
+    find / -xdev \( -name "*.kicad_pro" -o -name "glasgow*" \) 2>/dev/null | grep -v "^/proc" | head -20; ls -la /home/workdir/backup
+   -- result
+    /usr/share/kicad/template/kicad.kicad_pro
+    /usr/share/kicad/demos/ecc83/ecc83-pp.kicad_pro
+    /usr/share/kicad/demos/ecc83/ecc83-pp_v2.kicad_pro
+    /usr/share/kicad/demos/multichannel/multichannel_mixer.kicad_pro
+    /usr/share/kicad/demos/openair-max/One-Air-Max.kicad_pro
+    /usr/share/kicad/demos/complex_hierarchy/complex_hierarchy.kicad_pro
+    /usr/share/kicad/demos/sonde xilinx/sonde xilinx.kicad_pro
+    /usr/share/kicad/demos/royalblue54L_feather/RoyalBlue54L-Feather.kicad_pro
+    /usr/share/kicad/demos/cm5_minima/CM5_MINIMA_3.kicad_pro
+    /usr/share/kicad/demos/jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pro
+    /usr/share/kicad/demos/interf_u/interf_u.kicad_pro
+    /usr/share/kicad/demos/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pro
+    /usr/share/kicad/demos/stickhub/StickHub.kicad_pro
+    /usr/share/kicad/demos/microwave/microwave.kicad_pro
+    /usr/share/kicad/demos/vme-wren/vme-wren.kicad_pro
+    /usr/share/kicad/demos/tiny_tapeout/tinytapeout-demo.kicad_pro
+    /usr/share/kicad/demos/video/video.kicad_pro
+    /usr/share/kicad/demos/pic_programmer/pic_programmer.kicad_pro
+    /usr/share/kicad/template/STM32H7_DevEBox/DevEBox.kicad_pro
+    /usr/share/kicad/template/KiCad_MR_diagrams_small_parts/mr_diagrams_small_parts.kicad_pro
+    total 196
+    drwxr-xr-x 3 kicad kicad     96 Dec 10 10:01 .
+    drwxr-xr-x 7 kicad kicad    224 Dec 10 10:01 ..
+    -rw-r--r-- 1 kicad kicad 199787 Dec 10 10:00 glasgow_orig.kicad_pcb
+
+== MODEL SAYS
+    There's no other copy. I'll compare the current (regenerated) project file against what I printed from the original earlier, so I can restore every value I know.
+
+== STEP 22: Bash  Show structure of regenerated project file
+    python3 -c "
+    import json
+    d=json.load(open('glasgow.kicad_pro'))
+    def walk(o,p='',depth=0):
+        if isinstance(o,dict):
+            for k,v in o.items():
+                if isinstance(v,(dict)) and depth<2: print('  '*depth+k+':'); walk(v,p+'.'+k,depth+1)
+                else: print('  '*depth+k+' = '+json.dumps(v)[:150])
+    walk(d)
+    "
+   -- result
+    board:
+      3dviewports = []
+      design_settings:
+        defaults = {"apply_defaults_to_fp_barcodes": false, "apply_defaults_to_fp_dimensions": false, "apply_defaults_to_fp_fields": false, "apply_defaults_to_fp_shapes"
+        diff_pair_dimensions = []
+        drc_exclusions = []
+        meta = {"version": 2}
+        rule_severities = {"annular_width": "error", "clearance": "error", "connection_width": "warning", "copper_edge_clearance": "error", "copper_sliver": "warning", "courtya
+        rules = {"max_error": 0.005, "min_clearance": 0.0, "min_connection": 0.0, "min_copper_edge_clearance": 0.5, "min_groove_width": 0.0, "min_hole_clearance": 0.2
+        teardrop_options = [{"td_onpthpad": true, "td_onroundshapesonly": false, "td_onsmdpad": true, "td_ontrackend": false, "td_onvia": true}]
+        teardrop_parameters = [{"td_allow_use_two_tracks": true, "td_curve_segcount": 0, "td_enabled": false, "td_height_ratio": 1.0, "td_length_ratio": 0.5, "td_maxheight": 2.0, "
+        track_widths = []
+        tuning_pattern_settings = {"diff_pair_defaults": {"corner_radius_percentage": 80, "corner_style": 1, "max_amplitude": 1.0, "min_amplitude": 0.2, "single_sided": false, "spacing
+        via_dimensions = []
+        zones_allow_external_fillets = false
+      ipc2581:
+        bom_rev = ""
+        dist = ""
+        distpn = ""
+        internal_id = ""
+        mfg = ""
+        mpn = ""
+        sch_revision = ""
+      layer_pairs = []
+      layer_presets = []
+      viewports = []
+    boards = []
+    component_class_settings:
+      assignments = []
+      meta:
+        version = 0
+      sheet_component_classes:
+        enabled = false
+    cvpcb:
+      equivalence_files = []
+    libraries:
+      pinned_footprint_libs = []
+      pinned_symbol_libs = []
+    meta:
+      filename = "glasgow.kicad_pro"
+    ... (28 more lines; use --full)
+
+== MODEL THINKS
+    Nothing could be recovered from disk, but the original file's design rules, severities, board defaults and netclass settings were printed earlier, so I can restore those exactly. The schematic/ERC settings, track/via presets and sheet list were never printed and will stay at KiCad defaults, which I'll note in the final summary.
+    
+
+== STEP 23: Bash  Restore known original design rules into project file
+    cp glasgow.kicad_pro /home/workdir/backup/glasgow_regenerated.kicad_pro && python3 - <<'EOF'
+    import json
+    p='glasgow.kicad_pro'
+    d=json.load(open(p))
+    ds=d['board']['design_settings']
+    ds['defaults']={
+     "apply_defaults_to_fp_barcodes": False, "apply_defaults_to_fp_dimensions": False, "apply_defaults_to_fp_fields": False,
+     "apply_defaults_to_fp_shapes": False, "apply_defaults_to_fp_text": False, "board_outline_line_width": 0.1,
+     "copper_line_width": 0.15, "copper_text_italic": False, "copper_text_size_h": 1.5, "copper_text_size_v": 1.5,
+     "copper_text_thickness": 0.3, "copper_text_upright": False, "courtyard_line_width": 0.05, "dimension_precision": 4,
+     "dimension_units": 3,
+     "dimensions": {"arrow_length": 1270000, "extension_offset": 500000, "keep_text_aligned": True, "suppress_zeroes": False, "text_position": 0, "units_format": 1},
+     "fab_line_width": 0.1, "fab_text_italic": False, "fab_text_size_h": 1.0, "fab_text_size_v": 1.0, "fab_text_thickness": 0.15,
+     "fab_text_upright": False, "other_line_width": 0.1, "other_text_italic": False, "other_text_size_h": 1.0,
+     "other_text_size_v": 1.0, "other_text_thickness": 0.15, "other_text_upright": False,
+     "pads": {"drill": 0.6, "height": 1.2, "width": 1.1},
+     "silk_line_width": 0.15, "silk_text_italic": False, "silk_text_size_h": 0.8, "silk_text_size_v": 0.8,
+     "silk_text_thickness": 0.15, "silk_text_upright": False,
+     "zones": {"45_degree_only": False, "border_display_style": 2, "border_hatch_pitch": 0.5, "corner_radius": 0.0,
+       "corner_smoothing": 0, "fill_mode": 0, "hatch_gap": 1.5, "hatch_orientation": 0.0, "hatch_smoothing_level": 0,
+       "hatch_smoothing_value": 0.1, "hatch_thickness": 1.0, "min_clearance": 1.25, "min_island_area": 10.0,
+       "min_thickness": 0.25, "pad_connection": 1, "remove_islands": 0, "thermal_relief_gap": 0.5,
+       "thermal_relief_spoke_width": 0.5}}
+    ds['diff_pair_dimensions']=[{"gap": 0.0, "via_gap": 0.0, "width": 0.0}]
+    ds['drc_exclusions']=[]
+    ds['meta']={"filename": "board_design_settings.json", "version": 2}
+    ds['rule_severities']={
+     "annular_width": "error", "clearance": "error", "connection_width": "warning", "copper_edge_clearance": "error",
+     "copper_sliver": "warning", "courtyards_overlap": "warning", "creepage": "error", "diff_pair_gap_out_of_range": "error",
+     "diff_pair_uncoupled_length_too_long": "error", "drill_out_of_range": "error", "duplicate_footprints": "warning",
+     "extra_footprint": "warning", "footprint": "error", "footprint_filters_mismatch": "ignore",
+     "footprint_symbol_field_mismatch": "warning", "footprint_symbol_mismatch": "warning", "footprint_type_mismatch": "error",
+     "hole_clearance": "error", "hole_near_hole": "warning", "hole_to_hole": "warning", "holes_co_located": "warning",
+     "invalid_outline": "error", "isolated_copper": "warning", "item_on_disabled_layer": "error", "items_not_allowed": "error",
+     "length_out_of_range": "error", "lib_footprint_issues": "warning", "lib_footprint_mismatch": "warning",
+     "malformed_courtyard": "error", "microvia_drill_out_of_range": "error", "missing_courtyard": "ignore",
+     "missing_footprint": "warning", "missing_tuning_profile": "warning", "net_conflict": "warning",
+     "nonmirrored_text_on_back_layer": "warning", "mirrored_text_on_front_layer": "warning", "npth_inside_courtyard": "ignore", "padstack": "error",
+     "pth_inside_courtyard": "ignore", "shorting_items": "error", "silk_edge_clearance": "warning", "silk_over_copper": "warning",
+     "silk_overlap": "warning", "skew_out_of_range": "error", "solder_mask_bridge": "error", "starved_thermal": "error",
+     "text_height": "warning", "text_on_edge_cuts": "error", "text_thickness": "warning",
+     "through_hole_pad_without_hole": "error", "too_many_vias": "error", "track_angle": "error", "track_dangling": "warning",
+     "track_not_centered_on_via": "ignore", "track_on_post_machined_layer": "error", "track_segment_length": "error",
+     "track_width": "error", "tracks_crossing": "error", "tuning_profile_track_geometries": "ignore",
+     "unconnected_items": "error", "unresolved_variable": "error", "via_dangling": "warning", "zones_intersect": "error"}
+    ds['rule_severities']=dict(sorted(ds['rule_severities'].items()))
+    ds['rule_severitieslegacy_courtyards_overlap']=False
+    ds['rule_severitieslegacy_no_courtyard_defined']=False
+    ds['rules']={"allow_blind_buried_vias": False, "allow_microvias": False, "max_error": 0.005, "min_clearance": 0.0,
+     "min_connection": 0.0, "min_copper_edge_clearance": 0.05, "min_groove_width": 0.0, "min_hole_clearance": 0.25,
+     "min_hole_to_hole": 0.25, "min_microvia_diameter": 0.2, "min_microvia_drill": 0.1, "min_resolved_spokes": 2,
+     "min_silk_clearance": 0.0, "min_text_height": 0.8, "min_text_thickness": 0.08, "min_through_hole_diameter": 0.2,
+     "min_track_width": 0.15, "min_via_annular_width": 0.05, "min_via_diameter": 0.4, "solder_mask_to_copper_clearance": 0.0,
+     "use_height_for_length_calcs": True}
+    ns=d['net_settings']
+    ns['classes']=[{"bus_width": 12, "clearance": 0.1499, "diff_pair_gap": 0.15, "diff_pair_via_gap": 0.25,
+     "diff_pair_width": 0.19, "line_style": 0, "microvia_diameter": 0.3, "microvia_drill": 0.1, "name": "Default",
+     "pcb_color": "rgba(0, 0, 0, 0.000)", "priority": 2147483647, "schematic_color": "rgba(0, 0, 0, 0.000)",
+     "track_width": 0.15, "tuning_profile": "", "via_diameter": 0.6, "via_drill": 0.3, "wire_width": 6}]
+    ns['net_colors']=None; ns['netclass_assignments']=None; ns['netclass_patterns']=[]
+    json.dump(d, open(p,'w'), indent=2)
+    open(p,'a').write('\n')
+    EOF
+    cp glasgow.kicad_pro /home/workdir/backup/glasgow_restored.kicad_pro
+    python3 /home/workdir/scripts/dump.py glasgow.kicad_pcb | tail -3
+   -- result
+    Tracks: 140
+    min track 0.15 min clearance 0.0 via min 0.4 min drill 0.2 hole clr 0.25 edge clr 0.05
+    Default NC 0.1499 0.15 0.6 0.3
+
+== MODEL THINKS
+    The project rules are back to the original values, and I'm changing the workflow to load from a folder with both boards, copying only the .kicad_pcb back, plus extra Y fan-out and ESD GND via clearance.
+    
+
+== STEP 24: Bash  Set up isolated build directory and run script
+    cd /home/workdir && mkdir -p work/src work/out && cp backup/glasgow_orig.kicad_pcb work/src/glasgow.kicad_pcb && cp backup/glasgow_restored.kicad_pro work/src/glasgow.kicad_pro && cp project/glasgow.kicad_prl work/src/ && cat > scripts/run.sh <<'EOF'
+    #!/bin/bash
+    # Build into work/out (pcbnew Save also rewrites the sibling .kicad_pro there),
+    # then copy only the board file into the project. Verify project file untouched.
+    set -e
+    cd /home/workdir
+    rm -f work/out/*
+    python3 scripts/build.py work/src/glasgow.kicad_pcb work/out/glasgow.kicad_pcb
+    cp work/out/glasgow.kicad_pcb project/glasgow.kicad_pcb
+    cmp project/glasgow.kicad_pro backup/glasgow_restored.kicad_pro && echo "project file unchanged"
+    kicad-cli pcb drc --severity-all -o drc.rpt project/glasgow.kicad_pcb | tail -3
+    grep -E "^\[" drc.rpt | sort | uniq -c
+    EOF
+    chmod +x scripts/run.sh
+   -- result
+    (Bash completed with no output)
+
+== MODEL SAYS
+    Now the fan-out stagger and the via adjustment in the build script:
+
+== STEP 25: Bash  Stagger fan-out, move ESD GND via, rebuild and DRC
+    cd /home/workdir/scripts && python3 - <<'EOF'
+    s=open('build.py').read()
+    old="""FANOUT_Y = RN_Y + 1.1
+    for i in range(8):
+        rn = 'RN9' if i < 4 else 'RN10'
+        sx, sy = pad(rn, RN_YPAD[i % 4])
+        tx, ty = pad(BUF_REFS[i], 4)
+        dx = abs(tx - sx)
+        track([(sx, sy), (sx, FANOUT_Y), (tx, FANOUT_Y + dx), (tx, ty)], SIG_W, 'Y%d' % i)"""
+    new="""# Staggered start of the 45 deg section keeps parallel diagonals well apart.
+    FANOUT_Y = [RN_Y + 0.9, RN_Y + 1.2, RN_Y + 1.5, RN_Y + 1.2,
+                RN_Y + 1.2, RN_Y + 1.5, RN_Y + 1.2, RN_Y + 0.9]
+    for i in range(8):
+        rn = 'RN9' if i < 4 else 'RN10'
+        sx, sy = pad(rn, RN_YPAD[i % 4])
+        tx, ty = pad(BUF_REFS[i], 4)
+        dx = abs(tx - sx)
+        fy = FANOUT_Y[i]
+        track([(sx, sy), (sx, fy), (tx, fy + dx), (tx, ty)], SIG_W, 'Y%d' % i)"""
+    assert old in s; s=s.replace(old,new)
+    old="""    gv = (gb[0] - 0.27, gb[1] + 0.725)
+        track([gb, gv], SIG_W, 'GND')"""
+    new="""    gv = (gb[0] - 0.27, gb[1] + 0.825)
+        track([gb, (gb[0], gb[1] + 0.525), gv], SIG_W, 'GND')"""
+    assert old in s; s=s.replace(old,new)
+    open('build.py','w').write(s)
+    EOF
+    /home/workdir/scripts/run.sh
+   -- result
+    saved work/out/glasgow.kicad_pcb
+    project file unchanged
+    Found 17 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc.rpt
+         14 [lib_footprint_issues]: The footprint library 'Glasgow' is not enabled in the current configuration
+          1 [lib_footprint_mismatch]: Footprint 'C_0402_1005Metric' does not match copy in library 'Capacitor_SMD'
+          1 [lib_footprint_mismatch]: Footprint 'IDC-Header_2x10_P2.54mm_Vertical' does not match copy in library 'Connector_IDC'
+          1 [lib_footprint_mismatch]: Footprint 'R_0402_1005Metric' does not match copy in library 'Resistor_SMD'
+
+== MODEL THINKS
+    All copper DRC errors are cleared with 0 unconnected items, leaving 17 library warnings about a missing Glasgow footprint path and three footprints that differ from stock. Rendering is next.
+    
+
+== STEP 26: Bash  Render routed board layers to PNG
+    cd /home/workdir && rm -rf renders/v1 && mkdir -p renders/v1 && cd renders/v1 && kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu,In1.Cu,In2.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o ./ /home/workdir/project/glasgow.kicad_pcb >/dev/null && for f in *.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done; kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o all.svg /home/workdir/project/glasgow.kicad_pcb >/dev/null && rsvg-convert -h 1500 -b white all.svg -o all.png && ls
+   -- result
+    all.png
+    all.svg
+    glasgow-B_Cu.png
+    glasgow-B_Cu.svg
+    glasgow-F_Cu.png
+    glasgow-F_Cu.svg
+    glasgow-In1_Cu.png
+    glasgow-In1_Cu.svg
+    glasgow-In2_Cu.png
+    glasgow-In2_Cu.svg
+
+== STEP 27: Read  /home/workdir/renders/v1/glasgow-F_Cu.png
+    {
+      "file_path": "/home/workdir/renders/v1/glasgow-F_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 28: Read  /home/workdir/renders/v1/glasgow-B_Cu.png
+    {
+      "file_path": "/home/workdir/renders/v1/glasgow-B_Cu.png"
+    }
+   -- result
+    [image]
+
+== MODEL THINKS
+    Routing looks clean across the board, with the VIOA trunk on B.Cu; I'm zooming in on the dense areas next.
+    
+
+== STEP 29: Bash  Render detail crops of dense areas
+    kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,F.Fab,F.CrtYd,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o detail.svg /home/workdir/project/glasgow.kicad_pcb >/dev/null && rsvg-convert -h 6000 -b white detail.svg -o big.png && python3 -c "
+    from PIL import Image
+    im=Image.open('big.png'); print(im.size)
+    s=im.size[0]/80.0
+    def crop(x0,y0,x1,y1,name):
+        im.crop((int((x0-50)*s),int((y0-71)*s),int((x1-50)*s),int((y1-71)*s))).save(name)
+    crop(94,77,113,89,'esd.png')
+    crop(75,74,93,85,'vsense.png')
+    crop(88,93,121,100,'buf.png')
+    "
+   -- result
+    (9795, 6000)
+
+== STEP 30: Read  /home/workdir/renders/v1/esd.png
+    {
+      "file_path": "/home/workdir/renders/v1/esd.png"
+    }
+   -- result
+    [image]
+
+== STEP 31: Read  /home/workdir/renders/v1/vsense.png
+    {
+      "file_path": "/home/workdir/renders/v1/vsense.png"
+    }
+   -- result
+    [image]
+
+== STEP 32: Read  /home/workdir/renders/v1/buf.png
+    {
+      "file_path": "/home/workdir/renders/v1/buf.png"
+    }
+   -- result
+    [image]
+
+== MODEL SAYS
+    The detail views look right. Now the plane layers, to confirm the vias tie into the fills properly:
+
+== STEP 33: Bash  Render crops of inner plane layers
+    for L in In1_Cu In2_Cu; do rsvg-convert -h 6000 -b white glasgow-$L.svg -o big_$L.png; done && python3 -c "
+    from PIL import Image
+    for L in ['In1_Cu','In2_Cu']:
+        im=Image.open('big_'+L+'.png'); s=im.size[0]/80.0
+        im.crop((int((76-50)*s),int((73-71)*s),int((121-50)*s),int((100-71)*s))).resize((2000,1200)).save('planes_'+L+'.png')
+    "
+   -- result
+    (Bash completed with no output)
+
+== STEP 34: Read  /home/workdir/renders/v1/planes_In1_Cu.png
+    {
+      "file_path": "/home/workdir/renders/v1/planes_In1_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 35: Read  /home/workdir/renders/v1/planes_In2_Cu.png
+    {
+      "file_path": "/home/workdir/renders/v1/planes_In2_Cu.png"
+    }
+   -- result
+    [image]
+
+== MODEL THINKS
+    Both planes are connected correctly, and the VIOA vias have clearance rings; I'm running a final check on J2's position, the outline, and schematic parity.
+    
+
+== STEP 36: Bash  Verify placement and compare parity with original
+    cd /home/workdir && python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('project/glasgow.kicad_pcb')
+    edge = b.GetBoardEdgesBoundingBox()
+    outline = pcbnew.SHAPE_POLY_SET()
+    b.GetBoardPolygonOutlines(outline)
+    for fp in b.GetFootprints():
+        cy = fp.GetCourtyard(pcbnew.F_Cu if not fp.IsFlipped() else pcbnew.B_Cu)
+        bb = fp.GetCourtyard(pcbnew.F_CrtYd).BBox()
+        inside = all(outline.Contains(pcbnew.VECTOR2I(x, y)) for x in (bb.GetLeft(), bb.GetRight()) for y in (bb.GetTop(), bb.GetBottom()))
+        print(f"{fp.GetReference():5s} {pcbnew.ToMM(fp.GetPosition())} rot={fp.GetOrientationDegrees():6.1f} {'locked' if fp.IsLocked() else ''} courtyard_inside={inside}")
+    print("tracks", sum(1 for t in b.GetTracks() if t.GetClass()=='PCB_TRACK'), "vias", sum(1 for t in b.GetTracks() if t.GetClass()=='PCB_VIA'))
+    EOF
+    mkdir -p /tmp/par && cp backup/glasgow_orig.kicad_pcb /tmp/par/glasgow.kicad_pcb && cp project/*.kicad_sch project/glasgow.kicad_pro project/*-table /tmp/par/ 2>/dev/null
+    kicad-cli pcb drc --schematic-parity --severity-all -o /tmp/par/orig.rpt /tmp/par/glasgow.kicad_pcb | grep -i found
+    kicad-cli pcb drc --schematic-parity --severity-all -o /tmp/par/new.rpt project/glasgow.kicad_pcb | grep -i found
+    diff <(sed -n '/Footprint errors/,$p' /tmp/par/orig.rpt | grep "^\[" | sort) <(sed -n '/Footprint errors/,$p' /tmp/par/new.rpt | grep "^\[" | sort) && echo "parity issues identical to original"
+   -- result
+    Traceback (most recent call last):
+      File "<stdin>", line 5, in <module>
+    TypeError: BOARD.GetBoardPolygonOutlines() missing 1 required positional argument: 'aInferOutlineIfNecessary'
+    Found 18 violations
+    Found 73 unconnected items
+    Found 247 schematic parity issues
+    Found 17 violations
+    Found 0 unconnected items
+    Found 247 schematic parity issues
+    parity issues identical to original
+
+== MODEL SAYS
+    The schematic-parity list matches the original exactly, and unconnected items went from 73 to 0. I'll fix the API call in the placement check:
+
+== STEP 37: Bash  Check part positions are inside outline
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('project/glasgow.kicad_pcb')
+    outline = pcbnew.SHAPE_POLY_SET()
+    b.GetBoardPolygonOutlines(outline, False)
+    for fp in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
+        bb = fp.GetCourtyard(pcbnew.F_CrtYd).BBox()
+        inside = all(outline.Contains(pcbnew.VECTOR2I(x, y)) for x in (bb.GetLeft(), bb.GetRight()) for y in (bb.GetTop(), bb.GetBottom()))
+        print(f"{fp.GetReference():5s} {pcbnew.ToMM(fp.GetPosition())} rot={fp.GetOrientationDegrees():6.1f} {'locked' if fp.IsLocked() else ''} inside={inside}")
+    print("tracks", sum(1 for t in b.GetTracks() if t.GetClass()=='PCB_TRACK'), "vias", sum(1 for t in b.GetTracks() if t.GetClass()=='PCB_VIA'))
+    EOF
+   -- result
+    C91   (86.2, 81.6) rot=  90.0  inside=True
+    D17   (83.6, 77.72) rot= 180.0  inside=True
+    D22   (98.17, 84.0) rot= -90.0  inside=True
+    D23   (108.33, 84.0) rot= -90.0  inside=True
+    J2    (92.57, 77.72) rot=  90.0 locked inside=True
+    R60   (86.2, 79.6) rot=  90.0  inside=True
+    RN10  (109.08, 86.4) rot=  90.0  inside=True
+    RN9   (98.92, 86.4) rot=  90.0  inside=True
+    U10   (114.475, 96.5) rot= 180.0  inside=True
+    U11   (95.425, 96.5) rot= 180.0  inside=True
+    U16   (103.045, 96.5) rot= 180.0  inside=True
+    U17   (110.665, 96.5) rot= 180.0  inside=True
+    U18   (118.285, 96.5) rot= 180.0  inside=True
+    U21   (80.5, 80.6) rot=   0.0  inside=True
+    U4    (91.615, 96.5) rot= 180.0  inside=True
+    U6    (99.235, 96.5) rot= 180.0  inside=True
+    U9    (106.855, 96.5) rot= 180.0  inside=True
+    tracks 117 vias 25
+
+== MODEL SAYS
+    Everything checks out. Now the final PNG renders: one per copper layer with the outline, a composite view with silkscreen, and close-ups.
+
+== STEP 38: Bash  Export final per-layer, composite, close-up PNGs
+    rm -rf renders/final && mkdir -p renders/final && cd renders/final && B=/home/workdir/project/glasgow.kicad_pcb && \
+    kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o ./ $B >/dev/null && \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o glasgow-top_composite.svg $B >/dev/null && \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,F.Fab,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o detail.svg $B >/dev/null && \
+    for f in glasgow-*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done && \
+    rsvg-convert -h 6000 -b white detail.svg -o /tmp/big.png && python3 -c "
+    from PIL import Image
+    im=Image.open('/tmp/big.png'); s=im.size[0]/80.0
+    def crop(x0,y0,x1,y1,name):
+        im.crop((int((x0-50)*s),int((y0-71)*s),int((x1-50)*s),int((y1-71)*s))).save(name)
+    crop(75,72,121.5,100,'closeup_routed_area.png')
+    crop(94,76,113,89,'closeup_esd_resistors.png')
+    crop(75,74,93,85,'closeup_vsense_ina233.png')
+    crop(88,93,121,100,'closeup_buffer_row.png')
+    " && rm -f *.svg && ls -la
+   -- result
+    total 1420
+    drwxr-xr-x 11 kicad kicad    352 Dec 10 10:06 .
+    drwxr-xr-x  5 kicad kicad    160 Dec 10 10:06 ..
+    -rw-r--r--  1 kicad kicad 166465 Dec 10 10:06 closeup_buffer_row.png
+    -rw-r--r--  1 kicad kicad 156807 Dec 10 10:06 closeup_esd_resistors.png
+    -rw-r--r--  1 kicad kicad 569190 Dec 10 10:06 closeup_routed_area.png
+    -rw-r--r--  1 kicad kicad  87189 Dec 10 10:06 closeup_vsense_ina233.png
+    -rw-r--r--  1 kicad kicad  69595 Dec 10 10:06 glasgow-B_Cu.png
+    -rw-r--r--  1 kicad kicad  95230 Dec 10 10:06 glasgow-F_Cu.png
+    -rw-r--r--  1 kicad kicad  87532 Dec 10 10:06 glasgow-In1_Cu.png
+    -rw-r--r--  1 kicad kicad  97609 Dec 10 10:06 glasgow-In2_Cu.png
+    -rw-r--r--  1 kicad kicad 107041 Dec 10 10:06 glasgow-top_composite.png
+
+== STEP 39: Read  /home/workdir/renders/final/closeup_routed_area.png
+    {
+      "file_path": "/home/workdir/renders/final/closeup_routed_area.png"
+    }
+   -- result
+    [image]
+
+== STEP 40: Write  $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/pcbnew-save-overwrites-kicad-pro.md
+    ---
+    name: pcbnew-save-overwrites-kicad-pro
+    description: pcbnew Python board.Save() rewrites the sibling .kicad_pro; loading a board away from its project file resets rules to defaults
+    metadata:
+      type: project
+    ---
+    
+    In this KiCad 10 setup, `pcbnew.LoadBoard()` + `board.Save(path)` also writes `<name>.kicad_pro` next to `path`. If the board was loaded from a directory without its project file, the saved project gets KiCad defaults (clearance 0.2, edge clearance 0.5, etc.), silently replacing the real rules. On 2026-12-10 this clobbered `project/glasgow.kicad_pro`. The design rules, severities and netclass were rebuilt from earlier dumps, but the schematic/ERC settings and track/via presets were lost.
+    
+    **Why:** the project dir had no backup of the .kicad_pro, so the original couldn't be fully recovered.
+    
+    **How to apply:** before any scripted pcbnew save, copy the whole project dir (.kicad_pro included) to a backup. Build in a scratch dir that holds the board plus the real .kicad_pro, then copy only the .kicad_pcb back. Run `cmp` on the .kicad_pro afterwards.
+   -- result
+    File created successfully at: $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/pcbnew-save-overwrites-kicad-pro.md
+
+== STEP 41: Bash  Add memory index entry
+    echo "- [pcbnew Save overwrites .kicad_pro](pcbnew-save-overwrites-kicad-pro.md) — back up the project file before scripted saves; build in a scratch dir" >> $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md
+   -- result
+    (Bash completed with no output)
+
+== MODEL SAYS
+    All 16 parts are placed on the board and every connection is routed. KiCad's DRC finds **0 unconnected items** (the untouched board had 73) and **no copper errors**. J2 hasn't moved and is still locked.
+    
+    **One problem I caused first.** Saving through KiCad's Python interface overwrote `project/glasgow.kicad_pro` with KiCad's default settings, and I hadn't backed that file up.
+    - **Restored exactly:** the design rules, the DRC severity settings, the board defaults and the Default netclass (clearance 0.1499, track 0.15, via 0.6/0.3). I had printed these from the original file earlier in the session.
+    - **Lost, now at KiCad defaults:** everything else in that file — the schematic and ERC settings, any saved track/via size presets, and the sheet list. Most of it is regenerated when the project is opened, but anything customised there is gone. If you have the original in version control, restore it from there.
+    - **The board file:** I wrote it in a separate folder and copied only the `.kicad_pcb` back, so the project file wasn't touched again.
+    
+    **Layout**
+    - **Signal path for the 8 lines, top to bottom:** J2's Z0–Z7 pins fan in at 45° to the protection diode arrays D22 (Z0–Z3) and D23 (Z4–Z7). Each trace runs straight across its diode array into the 33 Ω resistor arrays RN9 and RN10. From there the Y0–Y7 traces fan out to a row of 8 level shifters, in order U4, U11, U6, U16, U9, U17, U10, U18. No traces cross, and all signals are on the top copper layer.
+    - **Supply and ground:** each level shifter connects to the GND plane (In1.Cu) and the +3V3 plane (In2.Cu) through its own pair of vias. D22's pins on the VIOA supply are joined to each other and to it.
+    - **VIOA supply:** a wide trace on the bottom layer runs from J2 pin 2 to D22 and to a bus under the level-shifter row.
+    - **VSENSE (to the left of J2):** pin 1 goes to the protection diode D17, then through R60 (470 Ω) to C91 and pin 8 of U21, the INA233 monitor. U21 has its own GND and +3V3 vias.
+    
+    **DRC:** 17 warnings remain, and all are about footprint libraries, not the board:
+    - 14 because the `Glasgow` library path (`../../footprints`) doesn't exist in this checkout.
+    - 3 because J2, C91 and R60 differ from KiCad's stock library copies.
+    
+    The 247 schematic-mismatch reports are the same as on the untouched board, because the schematic is the whole design.
+    
+    **Renders** are in `/home/workdir/renders/final/`:
+    - `glasgow-F_Cu.png`, `glasgow-In1_Cu.png`, `glasgow-In2_Cu.png`, `glasgow-B_Cu.png` (one per copper layer, with the board outline)
+    - `glasgow-top_composite.png` (both outer layers plus silkscreen)
+    - `closeup_routed_area.png`, `closeup_esd_resistors.png`, `closeup_vsense_ina233.png`, `closeup_buffer_row.png`
+    
+    The scripts that build and check the board are in `/home/workdir/scripts/`.
+
+== FINISHED: success, 51 turns, 13.4 minutes

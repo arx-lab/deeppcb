@@ -1,0 +1,2024 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `bms-c1.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 15 parts.
+    
+    One part, P1, is placed and locked: leave it where it is. The other 14 parts stand in rows below the board outline:
+    
+    C39, P2, P3, P4, P5, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, R45
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-fable-5-2, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== STEP 1: Bash  List project files and check tool versions
+    ls -la && ls -la project/ && cat $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md 2>/dev/null; kicad-cli --version; python3 -c "import pcbnew; print(pcbnew.Version())"
+   -- result
+    total 8
+    drwxr-xr-x  3 kicad kicad   96 Dec 11 01:14 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x 12 kicad kicad  384 Dec 11 01:14 project
+    total 1344
+    drwxr-xr-x 12 kicad kicad    384 Dec 11 01:14 .
+    drwxr-xr-x  3 kicad kicad     96 Dec 11 01:14 ..
+    -rw-r--r--  1 kicad kicad 435139 Dec 11 01:14 bms-c1.kicad_pcb
+    -rw-r--r--  1 kicad kicad  17395 Dec 11 01:14 bms-c1.kicad_pro
+    -rw-r--r--  1 kicad kicad 264295 Dec 11 01:14 bms-c1.kicad_sch
+    -rw-r--r--  1 kicad kicad 259180 Dec 11 01:14 bq76952.kicad_sch
+    -rw-r--r--  1 kicad kicad 111547 Dec 11 01:14 esp32-c3.kicad_sch
+    -rw-r--r--  1 kicad kicad    265 Dec 11 01:14 fp-lib-table
+    -rw-r--r--  1 kicad kicad  22715 Dec 11 01:14 libre_solar.kicad_wks
+    -rw-r--r--  1 kicad kicad 171530 Dec 11 01:14 power-part.kicad_sch
+    -rw-r--r--  1 kicad kicad  66072 Dec 11 01:14 power_supply.kicad_sch
+    -rw-r--r--  1 kicad kicad    284 Dec 11 01:14 sym-lib-table
+    10.0.8
+    10.0.8
+
+== STEP 2: Bash  Inspect board contents with pcbnew
+    mkdir -p scripts && cat > scripts/inspect.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    print("layers:", [b.GetLayerName(l) for l in b.GetEnabledLayers().Seq() if pcbnew.IsCopperLayer(l)])
+    bb = b.GetBoardEdgesBoundingBox()
+    print("edge bbox mm:", pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()), pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom()))
+    for d in b.GetDrawings():
+        if d.GetLayerName()=="Edge.Cuts":
+            print("edge", d.GetClass(), d.ShowShape() if hasattr(d,'ShowShape') else '', [pcbnew.ToMM(v) for v in (d.GetStart().x,d.GetStart().y,d.GetEnd().x,d.GetEnd().y)])
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        bbx = fp.GetBoundingBox(False)
+        print(fp.GetReference(), fp.GetValue(), fp.GetFPID().GetUniStringLibItemName(), "pos", pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), "rot", fp.GetOrientationDegrees(), "layer", fp.GetLayerName(), "locked", fp.IsLocked(), "bbox", pcbnew.ToMM(bbx.GetWidth()), pcbnew.ToMM(bbx.GetHeight()))
+        for pad in fp.Pads():
+            pp = pad.GetPosition()
+            print("   pad", pad.GetNumber(), pad.GetNetname(), "at", pcbnew.ToMM(pp.x), pcbnew.ToMM(pp.y), "size", pcbnew.ToMM(pad.GetSizeX()), pcbnew.ToMM(pad.GetSizeY()), pad.ShowPadAttr(), "drill", pcbnew.ToMM(pad.GetDrillSizeX()), [b.GetLayerName(l) for l in pad.GetLayerSet().Seq() if pcbnew.IsCopperLayer(l)])
+    print("tracks:", len(b.GetTracks()))
+    for z in b.Zones():
+        print("zone", z.GetNetname(), z.GetLayerName(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "prio", z.GetAssignedPriority(), "filled", z.IsFilled(), "keepout", z.GetIsRuleArea(), z.GetBoundingBox().GetLeft()/1e6, z.GetBoundingBox().GetTop()/1e6, z.GetBoundingBox().GetRight()/1e6, z.GetBoundingBox().GetBottom()/1e6)
+    print("nets:", [n for n in b.GetNetsByName().keys()])
+    ds = b.GetDesignSettings()
+    print("min clearance", pcbnew.ToMM(ds.m_MinClearance), "min track", pcbnew.ToMM(ds.m_TrackMinWidth), "min via", pcbnew.ToMM(ds.m_ViasMinSize), "via drill", pcbnew.ToMM(ds.m_MinThroughDrill), "edge clr", pcbnew.ToMM(ds.m_CopperEdgeClearance), "hole clr", pcbnew.ToMM(ds.m_HoleClearance), "h2h", pcbnew.ToMM(ds.m_HoleToHoleMin))
+    EOF
+    python3 scripts/inspect.py project/bms-c1.kicad_pcb
+   -- result
+    <persisted-output>
+    Output too large (160.8KB). Full output saved to: $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/c6550dd2-0991-466a-8095-dc29ce2b270d/tool-results/bi7agmbqb.txt
+    
+    Preview (first 2KB):
+    layers: ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu']
+    edge bbox mm: 79.95 49.95 215.05 120.05
+    edge PCB_SHAPE Arc [80.0, 54.0, 84.0, 50.0]
+    edge PCB_SHAPE Line [80.0, 116.0, 80.0, 54.0]
+    edge PCB_SHAPE Arc [84.0, 120.0, 80.0, 116.0]
+    edge PCB_SHAPE Line [84.0, 120.0, 146.0, 120.0]
+    edge PCB_SHAPE Arc [146.0, 116.0, 147.0, 115.0]
+    edge PCB_SHAPE Line [146.0, 120.0, 146.0, 116.0]
+    edge PCB_SHAPE Line [147.0, 115.0, 191.0, 115.0]
+    edge PCB_SHAPE Arc [191.0, 115.0, 192.0, 116.0]
+    edge PCB_SHAPE Line [192.0, 116.0, 192.0, 120.0]
+    edge PCB_SHAPE Line [192.0, 120.0, 211.0, 120.0]
+    edge PCB_SHAPE Line [211.0, 50.0, 84.0, 50.0]
+    edge PCB_SHAPE Arc [211.0, 50.0, 215.0, 54.0]
+    edge PCB_SHAPE Arc [215.0, 116.0, 211.0, 120.0]
+    edge PCB_SHAPE Line [215.0, 116.0, 215.0, 54.0]
+    Q8 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 102.285 149.785 rot 0.0 layer F.Cu locked False bbox 13.85 10.675
+       pad   at 97.035 145.585 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 97.035 146.785 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 97.035 147.985 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 97.035 149.185 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 97.035 150.385 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 97.035 151.585 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 97.035 152.785 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 97.035 153.985 size 2.6 0.7 SMD drill 0.0 []
+       pad   at 102.215 145.585 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 102.215 146.785 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 102.215 147.985 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 102.215 149.185 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 102.215 150.385 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 102.215 151.585 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 102.215 152.785 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 102.215 153.985 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 103.415 145.585 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 103.415 146.785 size 1.0 1.0 SMD drill 0.0 []
+       pad   at 103.415 147.985 size 1.0 1.0 SMD drill 0.0 []
+    ... (2 more lines; use --full)
+
+== STEP 3: Bash  Compact inspection of footprints, pads, zones, nets
+    cat > scripts/inspect2.py <<'EOF'
+    import pcbnew, sys, collections
+    b = pcbnew.LoadBoard(sys.argv[1])
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        bbx = fp.GetBoundingBox(False)
+        print(fp.GetReference(), fp.GetValue(), fp.GetFPID().GetUniStringLibItemName(), "pos", pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), "rot", fp.GetOrientationDegrees(), fp.GetLayerName(), "locked", fp.IsLocked(), "bbox", pcbnew.ToMM(bbx.GetLeft()), pcbnew.ToMM(bbx.GetTop()), pcbnew.ToMM(bbx.GetRight()), pcbnew.ToMM(bbx.GetBottom()))
+        groups = collections.OrderedDict()
+        for pad in fp.Pads():
+            key = (pad.GetNumber(), pad.GetNetname(), pad.ShowPadAttr(), pcbnew.ToMM(pad.GetSizeX()), pcbnew.ToMM(pad.GetSizeY()), pcbnew.ToMM(pad.GetDrillSizeX()), tuple(b.GetLayerName(l) for l in pad.GetLayerSet().Seq() if pcbnew.IsCopperLayer(l)))
+            groups.setdefault(key, []).append(pad.GetPosition())
+        for k, v in groups.items():
+            xs=[pcbnew.ToMM(q.x)-pcbnew.ToMM(p.x) for q in v]; ys=[pcbnew.ToMM(q.y)-pcbnew.ToMM(p.y) for q in v]
+            print("   pad", repr(k[0]), repr(k[1]), k[2], "size", k[3], k[4], "drill", k[5], k[6], "n=%d"%len(v), "rel x[%.2f..%.2f] y[%.2f..%.2f]"%(min(xs),max(xs),min(ys),max(ys)))
+    print("tracks:", len(b.GetTracks()))
+    for z in b.Zones():
+        bb=z.GetBoundingBox()
+        print("zone", repr(z.GetNetname()), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "prio", z.GetAssignedPriority(), "filled", z.IsFilled(), "keepout", z.GetIsRuleArea(), bb.GetLeft()/1e6, bb.GetTop()/1e6, bb.GetRight()/1e6, bb.GetBottom()/1e6, "npts", z.Outline().TotalVertices(), "clr", pcbnew.ToMM(z.GetLocalClearance().value() if z.GetLocalClearance() else 0), "minw", pcbnew.ToMM(z.GetMinThickness()), "padconn", z.GetPadConnection())
+    print("nets:", [str(n) for n in b.GetNetsByName().keys()])
+    ds = b.GetDesignSettings()
+    print("min clearance", pcbnew.ToMM(ds.m_MinClearance), "min track", pcbnew.ToMM(ds.m_TrackMinWidth), "min via", pcbnew.ToMM(ds.m_ViasMinSize), "via drill", pcbnew.ToMM(ds.m_MinThroughDrill), "edge clr", pcbnew.ToMM(ds.m_CopperEdgeClearance), "hole clr", pcbnew.ToMM(ds.m_HoleClearance), "h2h", pcbnew.ToMM(ds.m_HoleToHoleMin))
+    EOF
+    python3 scripts/inspect2.py project/bms-c1.kicad_pcb
+   -- result
+    Exit code 1
+    Q8 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 102.285 149.785 rot 0.0 F.Cu locked False bbox 95.36 144.435 109.21 155.11
+       pad '' '' SMD size 2.6 0.7 drill 0.0 () n=8 rel x[-5.25..-5.25] y[-4.20..4.20]
+       pad '' '' SMD size 1.0 1.0 drill 0.0 () n=42 rel x[-0.07..5.93] y[-4.20..4.20]
+       pad '1' '' SMD size 2.8 0.8 drill 0.0 ('F.Cu',) n=1 rel x[-5.25..-5.25] y[-4.20..-4.20]
+       pad '2' '/PACK+' SMD size 0.8 8.0 drill 0.0 ('F.Cu',) n=1 rel x[-4.25..-4.25] y[0.60..0.60]
+       pad '3' '/CHG+' PTH size 0.6 0.6 drill 0.3 ('F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu') n=42 rel x[-0.67..5.33] y[-3.60..3.60]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('F.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('B.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+    R45 300µ R_Shunt_5931_Kelvin pos 134.32 148.985 rot 0.0 F.Cu locked False bbox 126.12 144.46 142.52 153.51
+       pad '1' '/BAT-' SMD size 2.2 2.2 drill 0.0 ('F.Cu',) n=1 rel x[-5.40..-5.40] y[0.00..0.00]
+       pad '2' '' SMD size 1.4 0.4 drill 0.0 ('F.Cu',) n=1 rel x[-3.30..-3.30] y[0.00..0.00]
+       pad '3' '' SMD size 1.4 0.4 drill 0.0 ('F.Cu',) n=1 rel x[3.30..3.30] y[0.00..0.00]
+       pad '4' '/PACK-' SMD size 2.2 2.2 drill 0.0 ('F.Cu',) n=1 rel x[5.40..5.40] y[0.00..0.00]
+    C39 47uF CP_Elec_10x10 pos 86.245 137.495 rot 0.0 F.Cu locked False bbox 79.97 132.07 92.52 142.92
+       pad '1' '/BAT+' SMD size 4.0 2.5 drill 0.0 ('F.Cu',) n=1 rel x[-4.00..-4.00] y[0.00..0.00]
+       pad '2' '/BAT-' SMD size 4.0 2.5 drill 0.0 ('F.Cu',) n=1 rel x[4.00..4.00] y[0.00..0.00]
+    Q7 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 86.895 149.785 rot 0.0 F.Cu locked False bbox 79.97 144.435 93.82 155.11
+       pad '' '' SMD size 2.6 0.7 drill 0.0 () n=8 rel x[-5.25..-5.25] y[-4.20..4.20]
+       pad '' '' SMD size 1.0 1.0 drill 0.0 () n=42 rel x[-0.07..5.93] y[-4.20..4.20]
+       pad '1' '' SMD size 2.8 0.8 drill 0.0 ('F.Cu',) n=1 rel x[-5.25..-5.25] y[-4.20..-4.20]
+       pad '2' '/PACK+' SMD size 0.8 8.0 drill 0.0 ('F.Cu',) n=1 rel x[-4.25..-4.25] y[0.60..0.60]
+       pad '3' '/CHG+' PTH size 0.6 0.6 drill 0.3 ('F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu') n=42 rel x[-0.67..5.33] y[-3.60..3.60]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('F.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('B.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+    Q5 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 190.425585 137.395 rot 0.0 F.Cu locked False bbox 183.500585 132.045 197.350585 142.72
+       pad '' '' SMD size 2.6 0.7 drill 0.0 () n=8 rel x[-5.25..-5.25] y[-4.20..4.20]
+       pad '' '' SMD size 1.0 1.0 drill 0.0 () n=42 rel x[-0.07..5.93] y[-4.20..4.20]
+       pad '1' '' SMD size 2.8 0.8 drill 0.0 ('F.Cu',) n=1 rel x[-5.25..-5.25] y[-4.20..-4.20]
+       pad '2' '/BAT+' SMD size 0.8 8.0 drill 0.0 ('F.Cu',) n=1 rel x[-4.25..-4.25] y[0.60..0.60]
+       pad '3' '/CHG+' PTH size 0.6 0.6 drill 0.3 ('F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu') n=42 rel x[-0.67..5.33] y[-3.60..3.60]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('F.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('B.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+    Q4 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 175.035585 137.395 rot 0.0 F.Cu locked False bbox 168.110585 132.045 181.960585 142.72
+       pad '' '' SMD size 2.6 0.7 drill 0.0 () n=8 rel x[-5.25..-5.25] y[-4.20..4.20]
+       pad '' '' SMD size 1.0 1.0 drill 0.0 () n=42 rel x[-0.07..5.93] y[-4.20..4.20]
+       pad '1' '' SMD size 2.8 0.8 drill 0.0 ('F.Cu',) n=1 rel x[-5.25..-5.25] y[-4.20..-4.20]
+       pad '2' '/BAT+' SMD size 0.8 8.0 drill 0.0 ('F.Cu',) n=1 rel x[-4.25..-4.25] y[0.60..0.60]
+       pad '3' '/CHG+' PTH size 0.6 0.6 drill 0.3 ('F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu') n=42 rel x[-0.67..5.33] y[-3.60..3.60]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('F.Cu',) n=1 r
+    ... (40 more lines; use --full)
+
+== STEP 4: Bash  Re-run inspection with fixed script
+    python3 - <<'EOF'
+    import re
+    s=open('scripts/inspect2.py').read()
+    s=s.replace('"clr", pcbnew.ToMM(z.GetLocalClearance().value() if z.GetLocalClearance() else 0), ','')
+    s=s.replace("tuple(b.GetLayerName(l) for l in pad.GetLayerSet().Seq() if pcbnew.IsCopperLayer(l))","tuple(b.GetLayerName(l) for l in pad.GetLayerSet().Seq() if pcbnew.IsCopperLayer(l) and b.IsLayerEnabled(l))")
+    open('scripts/inspect2.py','w').write(s)
+    EOF
+    python3 scripts/inspect2.py project/bms-c1.kicad_pcb > /tmp/insp.txt 2>&1; grep -v "^   pad" /tmp/insp.txt; grep -A8 "^Q2\|^P3\|^Q3" /tmp/insp.txt
+   -- result
+    Q8 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 102.285 149.785 rot 0.0 F.Cu locked False bbox 95.36 144.435 109.21 155.11
+    R45 300µ R_Shunt_5931_Kelvin pos 134.32 148.985 rot 0.0 F.Cu locked False bbox 126.12 144.46 142.52 153.51
+    C39 47uF CP_Elec_10x10 pos 86.245 137.495 rot 0.0 F.Cu locked False bbox 79.97 132.07 92.52 142.92
+    Q7 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 86.895 149.785 rot 0.0 F.Cu locked False bbox 79.97 144.435 93.82 155.11
+    Q5 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 190.425585 137.395 rot 0.0 F.Cu locked False bbox 183.500585 132.045 197.350585 142.72
+    Q4 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 175.035585 137.395 rot 0.0 F.Cu locked False bbox 168.110585 132.045 181.960585 142.72
+    Q2 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 144.255585 137.395 rot 0.0 F.Cu locked False bbox 137.330585 132.045 151.180585 142.72
+    P3 CONN_01X01 Wuerth_PowerOne_SMD_LF990005 pos 111.379047 137.328852 rot 0.0 F.Cu locked False bbox 106.117403 132.067208 116.640691 142.590496
+    Q3 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 159.645585 137.395 rot 0.0 F.Cu locked False bbox 152.720585 132.045 166.570585 142.72
+    P1 CONN_01X01 Wuerth_PowerOne_SMD_LF990005 pos 130.0 101.0 rot 0.0 F.Cu locked True bbox 124.738356 95.738356 135.261644 106.261644
+    P5 CONN_01X01 SolderWirePad_1x01_SMD_5x10mm pos 133.015585 135.295 rot 0.0 F.Cu locked False bbox 130.240585 132.07 135.790585 138.52
+    P4 CONN_01X01 Wuerth_PowerOne_SMD_LF990005 pos 123.439242 137.328852 rot 0.0 F.Cu locked False bbox 118.177598 132.067208 128.700886 142.590496
+    P2 CONN_01X01 Wuerth_PowerOne_SMD_LF990005 pos 99.318852 137.328852 rot 0.0 F.Cu locked False bbox 94.057208 132.067208 104.580496 142.590496
+    Q6 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 205.815585 137.395 rot 0.0 F.Cu locked False bbox 198.890585 132.045 212.740585 142.72
+    Q9 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 117.675 149.785 rot 0.0 F.Cu locked False bbox 110.75 144.435 124.6 155.11
+    tracks: 0
+    zone 'GND' ['F.Cu'] prio 0 filled True keepout False 110.0 50.0 215.0 120.0 npts 1011 minw 0.25 padconn 2
+    zone 'GND' ['B.Cu'] prio 0 filled True keepout False 80.0 50.0 215.0 120.0 npts 756 minw 0.3 padconn 2
+    zone 'GND' ['In1.Cu'] prio 0 filled True keepout False 79.0 49.5 216.0 120.5 npts 4 minw 0.254 padconn 2
+    zone 'GND' ['In2.Cu'] prio 0 filled True keepout False 80.0 50.0 215.0 120.0 npts 171 minw 0.254 padconn 2
+    nets: ['', '/BAT+', '/BAT-', '/CHG+', '/PACK+', '/PACK-', 'GND']
+    min clearance 0.2 min track 0.2 min via 0.2 via drill 0.2 edge clr 0.3 hole clr 0.191 h2h 0.25
+    Q2 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 144.255585 137.395 rot 0.0 F.Cu locked False bbox 137.330585 132.045 151.180585 142.72
+       pad '' '' SMD size 2.6 0.7 drill 0.0 () n=8 rel x[-5.25..-5.25] y[-4.20..4.20]
+       pad '' '' SMD size 1.0 1.0 drill 0.0 () n=42 rel x[-0.07..5.93] y[-4.20..4.20]
+       pad '1' '' SMD size 2.8 0.8 drill 0.0 ('F.Cu',) n=1 rel x[-5.25..-5.25] y[-4.20..-4.20]
+       pad '2' '/BAT+' SMD size 0.8 8.0 drill 0.0 ('F.Cu',) n=1 rel x[-4.25..-4.25] y[0.60..0.60]
+       pad '3' '/CHG+' PTH size 0.6 0.6 drill 0.3 ('F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu') n=42 rel x[-0.67..5.33] y[-3.60..3.60]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('F.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('B.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+    P3 CONN_01X01 Wuerth_PowerOne_SMD_LF990005 pos 111.379047 137.328852 rot 0.0 F.Cu locked False bbox 106.117403 132.067208 116.640691 142.590496
+       pad '1' '/PACK+' SMD size 10.0 10.0 drill 0.0 ('F.Cu',) n=1 rel x[0.00..0.00] y[0.00..0.00]
+    Q3 IPT012N08N5 Infineon_PG-HSOF-8-1_ThermalVias pos 159.645585 137.395 rot 0.0 F.Cu locked False bbox 152.720585 132.045 166.570585 142.72
+       pad '' '' SMD size 2.6 0.7 drill 0.0 () n=8 rel x[-5.25..-5.25] y[-4.20..4.20]
+       pad '' '' SMD size 1.0 1.0 drill 0.0 () n=42 rel x[-0.07..5.93] y[-4.20..4.20]
+       pad '1' '' SMD size 2.8 0.8 drill 0.0 ('F.Cu',) n=1 rel x[-5.25..-5.25] y[-4.20..-4.20]
+       pad '2' '/BAT+' SMD size 0.8 8.0 drill 0.0 ('F.Cu',) n=1 rel x[-4.25..-4.25] y[0.60..0.60]
+       pad '3' '/CHG+' PTH size 0.6 0.6 drill 0.3 ('F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu') n=42 rel x[-0.67..5.33] y[-3.60..3.60]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('F.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+       pad '3' '/CHG+' SMD size 2.9 8.7 drill 0.0 ('B.Cu',) n=1 rel x[3.80..3.80] y[0.00..0.00]
+    ... (1 more lines; use --full)
+
+== STEP 5: Bash  Render each copper layer to PNG
+    mkdir -p layers && kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu,In1.Cu,In2.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/ project/bms-c1.kicad_pcb && for f in layers/*.svg; do rsvg-convert -h 1200 -b white "$f" -o "${f%.svg}.png"; done; ls layers
+   -- result
+    Plotted to 'layers/bms-c1-F_Cu.svg'.
+    Plotted to 'layers/bms-c1-B_Cu.svg'.
+    Plotted to 'layers/bms-c1-In1_Cu.svg'.
+    Plotted to 'layers/bms-c1-In2_Cu.svg'.
+    Done.
+    bms-c1-B_Cu.png
+    bms-c1-B_Cu.svg
+    bms-c1-F_Cu.png
+    bms-c1-F_Cu.svg
+    bms-c1-In1_Cu.png
+    bms-c1-In1_Cu.svg
+    bms-c1-In2_Cu.png
+    bms-c1-In2_Cu.svg
+
+== MODEL THINKS
+    The board has 4 copper layers with GND planes on all of them, P1 is locked at (130, 101), and 14 parts sit below the outline. I'm checking the layer renders next to see how the planes are shaped.
+    
+
+== STEP 6: Read  /home/workdir/layers/bms-c1-F_Cu.png
+    {
+      "file_path": "/home/workdir/layers/bms-c1-F_Cu.png"
+    }
+
+== STEP 7: Read  /home/workdir/layers/bms-c1-B_Cu.png
+    {
+      "file_path": "/home/workdir/layers/bms-c1-B_Cu.png"
+    }
+
+== STEP 8: Read  /home/workdir/layers/bms-c1-In2_Cu.png
+    {
+      "file_path": "/home/workdir/layers/bms-c1-In2_Cu.png"
+    }
+   -- result
+    [image]
+   -- result
+    [image]
+   -- result
+    [image]
+
+== STEP 9: Bash  Print PCB file header (layers, setup, nets)
+    python3 - <<'EOF'
+    import re
+    s=open('project/bms-c1.kicad_pcb').read()
+    i=s.find('(footprint "')
+    print(s[:i][:6000])
+    EOF
+   -- result
+    (kicad_pcb
+    	(version 20260206)
+    	(generator "pcbnew")
+    	(generator_version "10.0")
+    	(general
+    		(thickness 1.58)
+    		(legacy_teardrops no)
+    	)
+    	(paper "A4")
+    	(title_block
+    		(title "Libre Solar BMS C1")
+    		(date "2026-03-29")
+    		(rev "v0.4.2")
+    		(company "Libre Solar Technologies GmbH")
+    		(comment 1 "Website: https://libre.solar")
+    		(comment 2 "Author: Martin Jäger")
+    		(comment 3 "License: CERN-OHL-W")
+    	)
+    	(layers
+    		(0 "F.Cu" signal)
+    		(4 "In1.Cu" power)
+    		(6 "In2.Cu" power)
+    		(2 "B.Cu" signal)
+    		(9 "F.Adhes" user "F.Adhesive")
+    		(11 "B.Adhes" user "B.Adhesive")
+    		(13 "F.Paste" user)
+    		(15 "B.Paste" user)
+    		(5 "F.SilkS" user "F.Silkscreen")
+    		(7 "B.SilkS" user "B.Silkscreen")
+    		(1 "F.Mask" user)
+    		(3 "B.Mask" user)
+    		(17 "Dwgs.User" user "User.Drawings")
+    		(19 "Cmts.User" user "User.Comments")
+    		(21 "Eco1.User" user "User.Eco1")
+    		(23 "Eco2.User" user "User.Eco2")
+    		(25 "Edge.Cuts" user)
+    		(27 "Margin" user)
+    		(31 "F.CrtYd" user "F.Courtyard")
+    		(29 "B.CrtYd" user "B.Courtyard")
+    		(35 "F.Fab" user)
+    ... (118 more lines; use --full)
+
+== STEP 10: Bash  Dump the Q2 footprint definition, abbreviated
+    python3 - <<'EOF'
+    import re
+    s=open('project/bms-c1.kicad_pcb').read()
+    # find Q2 footprint block
+    idx=[m.start() for m in re.finditer(r'\n\t\(footprint "', s)]
+    idx.append(len(s))
+    for a,bnd in zip(idx,idx[1:]):
+        blk=s[a:bnd]
+        m=re.search(r'\(property "Reference" "([^"]+)"',blk)
+        if m and m.group(1)=='Q2':
+            # strip repeated thermal via pads for brevity
+            lines=blk.split('\n')
+            print(len(lines))
+            out='\n'.join(lines)
+            # print without the 42 thru_hole pads beyond the first
+            cnt=0
+            parts=re.split(r'(?=\n\t\t\(pad )',out)
+            for p in parts:
+                if 'thru_hole' in p:
+                    cnt+=1
+                    if cnt>1: continue
+                if '(pad "" smd' in p:
+                    cnt2=getattr(re,'_c',0)+1; re._c=cnt2
+                    if cnt2>2: continue
+                print(p[:3000])
+            break
+    EOF
+   -- result
+    1152
+    
+    	(footprint "Package_TO_SOT_SMD:Infineon_PG-HSOF-8-1_ThermalVias"
+    		(layer "F.Cu")
+    		(uuid "814d98c9-5696-447b-a891-ac657812ef23")
+    		(at 144.255585 137.395)
+    		(descr "HSOF-8-1 [TOLL] power MOSFET (http://www.infineon.com/cms/en/product/packages/PG-HSOF/PG-HSOF-8-1/)")
+    		(tags "mosfet hsof toll thermal vias")
+    		(property "Reference" "Q2"
+    			(at 5.5 -6 0)
+    			(layer "F.SilkS")
+    			(uuid "7c7e05a2-c8d0-43ba-b189-ff9800e03e4f")
+    			(effects
+    				(font
+    					(size 1 1)
+    					(thickness 0.15)
+    				)
+    			)
+    		)
+    		(property "Value" "IPT012N08N5"
+    			(at 0 6 0)
+    			(layer "F.Fab")
+    			(uuid "9046ab58-3641-4889-8056-07dd833647c6")
+    			(effects
+    				(font
+    					(size 1 1)
+    					(thickness 0.15)
+    				)
+    			)
+    		)
+    		(property "Datasheet" ""
+    			(at 0 0 0)
+    			(unlocked yes)
+    			(layer "F.Fab")
+    			(hide yes)
+    			(uuid "2c87667a-d704-44ab-b1fd-dc4cd232f996")
+    			(effects
+    				(font
+    					(size 1.27 1.27)
+    					(thickness 0.15)
+    ... (280 more lines; use --full)
+
+== STEP 11: Bash  Read design rules and net classes from project file
+    python3 - <<'EOF'
+    import json
+    p=json.load(open('project/bms-c1.kicad_pro'))
+    b=p['board']['design_settings']
+    print(json.dumps(b['rules'],indent=1))
+    print(json.dumps({k:v for k,v in b.items() if k not in('rules','rule_severities','defaults','drc_exclusions')},indent=1)[:3000])
+    print(json.dumps(b['rule_severities'],indent=0))
+    print(json.dumps(p['net_settings'],indent=1)[:4000])
+    EOF
+    cat project/fp-lib-table; ls project/*.kicad_dru 2>/dev/null
+   -- result
+    Exit code 2
+    {
+     "allow_blind_buried_vias": false,
+     "allow_microvias": false,
+     "max_error": 0.005,
+     "min_clearance": 0.2,
+     "min_connection": 0.2,
+     "min_copper_edge_clearance": 0.3,
+     "min_groove_width": 0.0,
+     "min_hole_clearance": 0.191,
+     "min_hole_to_hole": 0.25,
+     "min_microvia_diameter": 0.2,
+     "min_microvia_drill": 0.1,
+     "min_resolved_spokes": 1,
+     "min_silk_clearance": 0.0,
+     "min_text_height": 0.8,
+     "min_text_thickness": 0.08,
+     "min_through_hole_diameter": 0.2,
+     "min_track_width": 0.2,
+     "min_via_annular_width": 0.1,
+     "min_via_diameter": 0.2,
+     "solder_mask_to_copper_clearance": 0.0,
+     "use_height_for_length_calcs": true
+    }
+    {
+     "diff_pair_dimensions": [
+      {
+       "gap": 0.0,
+       "via_gap": 0.0,
+       "width": 0.0
+      }
+     ],
+     "meta": {
+      "filename": "board_design_settings.json",
+      "version": 2
+     },
+     "teardrop_options": [
+      {
+       "td_onpthpad": true,
+       "td_onroundshapesonly": false,
+    ... (180 more lines; use --full)
+
+== MODEL THINKS
+    The five high-current nets (BAT+, BAT−, PACK+, PACK−, CHG+) need connecting, with all eight MOSFETs sharing CHG+ at their drains. Next I'll run a baseline DRC and check the schematic netlist before choosing a placement.
+    
+
+== STEP 12: Bash  Run baseline DRC on the untouched board
+    mkdir -p work && cd /home/workdir && kicad-cli pcb drc --schematic-parity --severity-all --format json -o work/drc_base.json project/bms-c1.kicad_pcb 2>&1 | tail -5; python3 - <<'EOF'
+    import json, collections
+    d=json.load(open('work/drc_base.json'))
+    for k in ('violations','unconnected_items','schematic_parity'):
+        c=collections.Counter((v['type'],v['severity']) for v in d.get(k,[]))
+        print(k, len(d.get(k,[])), dict(c))
+    for v in d.get('unconnected_items',[])[:40]:
+        print(v['description'], [ (i['description']) for i in v['items']])
+    for v in d.get('violations',[])[:15]:
+        print(v['type'], v['description'], [ (i['description']) for i in v['items']])
+    EOF
+   -- result
+    Found 19 violations
+    Found 20 unconnected items
+    Found 204 schematic parity issues
+    Saved DRC Report to work/drc_base.json
+    violations 19 {('isolated_copper', 'warning'): 4, ('footprint_type_mismatch', 'warning'): 8, ('lib_footprint_issues', 'warning'): 5, ('lib_footprint_mismatch', 'warning'): 2}
+    unconnected_items 20 {('unconnected_items', 'error'): 20}
+    schematic_parity 204 {('missing_footprint', 'warning'): 194, ('net_conflict', 'warning'): 10}
+    Missing connection between items ['Pad 2 [/PACK+] of Q7 on F.Cu', 'Pad 2 [/PACK+] of Q8 on F.Cu']
+    Missing connection between items ['Pad 2 [/PACK+] of Q8 on F.Cu', 'Pad 2 [/PACK+] of Q9 on F.Cu']
+    Missing connection between items ['Pad 2 [/PACK+] of Q9 on F.Cu', 'Pad 1 [/PACK+] of P3 on F.Cu']
+    Missing connection between items ['Pad 2 [/PACK+] of Q9 on F.Cu', 'Pad 2 [/PACK+] of Q6 on F.Cu']
+    Missing connection between items ['PTH pad 3 [/CHG+] of Q8', 'PTH pad 3 [/CHG+] of Q7']
+    Missing connection between items ['PTH pad 3 [/CHG+] of Q9', 'PTH pad 3 [/CHG+] of Q8']
+    Missing connection between items ['PTH pad 3 [/CHG+] of Q9', 'Pad 1 [/CHG+] of P5 on F.Cu']
+    Missing connection between items ['Pad 1 [/CHG+] of P5 on F.Cu', 'PTH pad 3 [/CHG+] of Q2']
+    Missing connection between items ['PTH pad 3 [/CHG+] of Q2', 'PTH pad 3 [/CHG+] of Q3']
+    Missing connection between items ['PTH pad 3 [/CHG+] of Q3', 'PTH pad 3 [/CHG+] of Q4']
+    Missing connection between items ['PTH pad 3 [/CHG+] of Q5', 'PTH pad 3 [/CHG+] of Q4']
+    Missing connection between items ['PTH pad 3 [/CHG+] of Q6', 'PTH pad 3 [/CHG+] of Q5']
+    Missing connection between items ['Pad 1 [/BAT-] of P2 on F.Cu', 'Pad 2 [/BAT-] of C39 on F.Cu']
+    Missing connection between items ['Pad 1 [/BAT-] of R45 on F.Cu', 'Pad 1 [/BAT-] of P2 on F.Cu']
+    Missing connection between items ['Pad 1 [/PACK-] of P4 on F.Cu', 'Pad 4 [/PACK-] of R45 on F.Cu']
+    Missing connection between items ['Pad 1 [/BAT+] of C39 on F.Cu', 'Pad 2 [/BAT+] of Q2 on F.Cu']
+    Missing connection between items ['Pad 2 [/BAT+] of Q2 on F.Cu', 'Pad 2 [/BAT+] of Q3 on F.Cu']
+    Missing connection between items ['Pad 2 [/BAT+] of Q2 on F.Cu', 'Pad 1 [/BAT+] of P1 on F.Cu']
+    Missing connection between items ['Pad 2 [/BAT+] of Q3 on F.Cu', 'Pad 2 [/BAT+] of Q4 on F.Cu']
+    Missing connection between items ['Pad 2 [/BAT+] of Q4 on F.Cu', 'Pad 2 [/BAT+] of Q5 on F.Cu']
+    isolated_copper Isolated copper fill ['Zone [GND] on F.Cu, priority 0']
+    isolated_copper Isolated copper fill ['Zone [GND] on In1.Cu, priority 0']
+    isolated_copper Isolated copper fill ['Zone [GND] on B.Cu, priority 0']
+    isolated_copper Isolated copper fill ['Zone [GND] on In2.Cu, priority 0']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q8']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q7']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q5']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q4']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q2']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q3']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q6']
+    footprint_type_mismatch Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') ['Footprint Q9']
+    lib_footprint_issues The footprint library 'LibreSolar' is not enabled in the current configuration ['Footprint R45']
+    ... (2 more lines; use --full)
+
+== STEP 13: Bash  Report real copper extents and courtyards of key footprints
+    cat > scripts/fpgeom.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    refs = sys.argv[2:]
+    for fp in b.GetFootprints():
+        if fp.GetReference() not in refs: continue
+        p = fp.GetPosition()
+        print("==", fp.GetReference(), fp.GetFPID().GetUniStringLibItemName(), "at", pcbnew.ToMM(p.x), pcbnew.ToMM(p.y))
+        cy = fp.GetCourtyard(pcbnew.F_CrtYd)
+        bb = cy.BBox()
+        print("  courtyard rel", [round(pcbnew.ToMM(v),3) for v in (bb.GetLeft()-p.x, bb.GetTop()-p.y, bb.GetRight()-p.x, bb.GetBottom()-p.y)], "outlines", cy.OutlineCount())
+        seen=set()
+        for pad in fp.Pads():
+            ls=[b.GetLayerName(l) for l in pad.GetLayerSet().Seq() if b.IsLayerEnabled(l)]
+            if pad.GetAttribute()==pcbnew.PAD_ATTRIB_PTH:
+                key=('pth',pad.GetNumber())
+                if key in seen: continue
+                seen.add(key)
+            for lay in (pcbnew.F_Cu, pcbnew.B_Cu):
+                if not pad.IsOnLayer(lay): continue
+                poly = pcbnew.SHAPE_POLY_SET()
+                pad.TransformShapeToPolygon(poly, lay, 0, 5000, pcbnew.ERROR_INSIDE)
+                pb = poly.BBox()
+                print("  pad", repr(pad.GetNumber()), repr(pad.GetNetname()), pad.ShowPadShape(lay), pad.ShowPadAttr(), b.GetLayerName(lay), "copper bbox rel", [round(pcbnew.ToMM(v),3) for v in (pb.GetLeft()-p.x, pb.GetTop()-p.y, pb.GetRight()-p.x, pb.GetBottom()-p.y)], "layers", ls, "zc", pad.GetLocalZoneConnection())
+    EOF
+    python3 scripts/fpgeom.py project/bms-c1.kicad_pcb R45 C39 P1 P2 P5 Q2
+   -- result
+    == R45 R_Shunt_5931_Kelvin at 134.32 148.985
+      courtyard rel [-8.045, -4.545, 8.045, 4.545] outlines 1
+      pad '1' '/BAT-' Custom shape SMD F.Cu copper bbox rel [-8.2, -4.4, -2.6, 4.4] layers ['F.Cu', 'F.Mask', 'F.Paste'] zc -1
+      pad '2' '' Rectangle SMD F.Cu copper bbox rel [-4.0, -0.2, -2.6, 0.2] layers ['F.Cu', 'F.Mask', 'F.Paste'] zc -1
+      pad '3' '' Rectangle SMD F.Cu copper bbox rel [2.6, -0.2, 4.0, 0.2] layers ['F.Cu', 'F.Mask', 'F.Paste'] zc -1
+      pad '4' '/PACK-' Custom shape SMD F.Cu copper bbox rel [2.6, -4.4, 8.2, 4.4] layers ['F.Cu', 'F.Mask', 'F.Paste'] zc -1
+    == C39 CP_Elec_10x10 at 86.245 137.495
+      courtyard rel [-6.295, -5.445, 6.295, 5.445] outlines 1
+      pad '1' '/BAT+' Rounded rectangle SMD F.Cu copper bbox rel [-6.0, -1.25, -2.0, 1.25] layers ['F.Cu', 'F.Mask', 'F.Paste'] zc -1
+      pad '2' '/BAT-' Rounded rectangle SMD F.Cu copper bbox rel [2.0, -1.25, 6.0, 1.25] layers ['F.Cu', 'F.Mask', 'F.Paste'] zc -1
+    == Q2 Infineon_PG-HSOF-8-1_ThermalVias at 144.255585 137.395
+      courtyard rel [-6.945, -5.345, 6.945, 5.345] outlines 1
+      pad '1' '' Rectangle SMD F.Cu copper bbox rel [-6.65, -4.6, -3.85, -3.8] layers ['F.Cu', 'F.Mask'] zc -1
+      pad '2' '/BAT+' Custom shape SMD F.Cu copper bbox rel [-6.65, -3.4, -3.85, 4.6] layers ['F.Cu', 'F.Mask'] zc 2
+      pad '3' '/CHG+' Circle PTH F.Cu copper bbox rel [-0.967, -3.897, -0.373, -3.303] layers ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu'] zc -1
+      pad '3' '/CHG+' Circle PTH B.Cu copper bbox rel [-0.967, -3.897, -0.373, -3.303] layers ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu'] zc -1
+      pad '3' '/CHG+' Custom shape SMD F.Cu copper bbox rel [-1.35, -5.05, 6.65, 5.05] layers ['F.Cu', 'F.Mask'] zc 2
+      pad '3' '/CHG+' Custom shape SMD B.Cu copper bbox rel [-1.35, -5.05, 6.65, 5.05] layers ['B.Cu'] zc 2
+    == P1 Wuerth_PowerOne_SMD_LF990005 at 130.0 101.0
+      courtyard rel [-5.279, -5.279, 5.281, 5.279] outlines 1
+      pad '1' '/BAT+' Circle SMD F.Cu copper bbox rel [-4.995, -4.995, 4.995, 4.995] layers ['F.Cu', 'F.Mask'] zc -1
+    == P5 SolderWirePad_1x01_SMD_5x10mm at 133.015585 135.295
+      courtyard rel [-2.795, -3.245, 2.795, 3.245] outlines 1
+      pad '1' '/CHG+' Rounded rectangle SMD F.Cu copper bbox rel [-2.5, -3.0, 2.5, 3.0] layers ['F.Cu', 'F.Mask'] zc -1
+    == P2 Wuerth_PowerOne_SMD_LF990005 at 99.318852 137.328852
+      courtyard rel [-5.279, -5.279, 5.281, 5.279] outlines 1
+      pad '1' '/BAT-' Circle SMD F.Cu copper bbox rel [-4.995, -4.995, 4.995, 4.995] layers ['F.Cu', 'F.Mask'] zc -1
+
+== STEP 14: Bash  Print the GND zone outlines and settings
+    cat > scripts/zones.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    for z in b.Zones():
+        o = z.Outline()
+        print("zone", z.GetNetname(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "outlines", o.OutlineCount(), "holes", [o.HoleCount(i) for i in range(o.OutlineCount())], "name", repr(z.GetZoneName()), "islandmode", z.GetIslandRemovalMode(), "fillmode", z.GetFillMode(), "thermalgap", pcbnew.ToMM(z.GetThermalReliefGap()), "spoke", pcbnew.ToMM(z.GetThermalReliefSpokeWidth()), "locked", z.IsLocked(), "clr", pcbnew.ToMM(z.GetLocalClearance().value()) if z.GetLocalClearance().has_value() else None)
+        for i in range(o.OutlineCount()):
+            ol = o.Outline(i)
+            pts=[(round(pcbnew.ToMM(ol.CPoint(k).x),2), round(pcbnew.ToMM(ol.CPoint(k).y),2)) for k in range(ol.PointCount())]
+            # print only long-segment vertices
+            out=[]
+            for k,pt in enumerate(pts):
+                pv=pts[k-1]; nx=pts[(k+1)%len(pts)]
+                if abs(pt[0]-pv[0])+abs(pt[1]-pv[1])>3 or abs(pt[0]-nx[0])+abs(pt[1]-nx[1])>3:
+                    out.append(pt)
+            print("  main verts:", out[:80])
+            for h in range(o.HoleCount(i)):
+                hb = o.Hole(i,h).BBox()
+                print("   hole bbox", [round(pcbnew.ToMM(v),2) for v in (hb.GetLeft(),hb.GetTop(),hb.GetRight(),hb.GetBottom())])
+    EOF
+    python3 scripts/zones.py project/bms-c1.kicad_pcb 2>&1 | cut -c1-2500
+   -- result
+    Traceback (most recent call last):
+      File "/home/workdir/scripts/zones.py", line 5, in <module>
+        print("zone", z.GetNetname(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "outlines", o.OutlineCount(), "holes", [o.HoleCount(i) for i in range(o.OutlineCount())], "name", repr(z.GetZoneName()), "islandmode", z.GetIslandRemovalMode(), "fillmode", z.GetFillMode(), "thermalgap", pcbnew.ToMM(z.GetThermalReliefGap()), "spoke", pcbnew.ToMM(z.GetThermalReliefSpokeWidth()), "locked", z.IsLocked(), "clr", pcbnew.ToMM(z.GetLocalClearance().value()) if z.GetLocalClearance().has_value() else None)
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    AttributeError: 'int' object has no attribute 'has_value'
+
+== STEP 15: Bash  Print the GND zone outlines and settings
+    sed -i 's/, "clr", pcbnew.ToMM(z.GetLocalClearance().value()) if z.GetLocalClearance().has_value() else None)/, "clr", z.GetLocalClearance())/' scripts/zones.py && python3 scripts/zones.py project/bms-c1.kicad_pcb 2>&1 | cut -c1-2200
+   -- result
+    zone GND ['F.Cu'] outlines 1 holes [5] name '' islandmode 0 fillmode 0 thermalgap 0.5 spoke 0.5 locked False clr 500000
+      main verts: [(215.0, 54.0), (215.0, 116.0), (211.0, 120.0), (192.15, 120.0), (192.0, 119.85), (192.0, 116.0), (191.0, 115.0), (147.0, 115.0), (146.0, 116.0), (146.0, 119.85), (145.85, 120.0), (110.15, 120.0), (110.0, 119.85), (110.0, 108.65), (110.15, 108.5), (126.0, 108.5), (126.0, 50.15), (126.15, 50.0), (211.0, 50.0)]
+       hole bbox [197.5, 108.0, 205.5, 118.5]
+       hole bbox [149.5, 100.0, 163.7, 104.9]
+       hole bbox [187.3, 65.4, 193.13, 101.6]
+       hole bbox [179.6, 67.6, 185.43, 99.57]
+       hole bbox [145.5, 84.9, 163.55, 98.15]
+    zone GND ['B.Cu'] outlines 1 holes [0] name '' islandmode 0 fillmode 0 thermalgap 0.508 spoke 0.508 locked False clr 500000
+      main verts: [(215.0, 54.0), (215.0, 116.0), (211.0, 120.0), (192.15, 120.0), (192.0, 119.85), (192.0, 116.0), (191.0, 115.0), (147.0, 115.0), (146.0, 116.0), (146.0, 119.85), (145.85, 120.0), (83.96, 120.0), (80.0, 116.0), (80.0, 103.15), (80.15, 103.0), (145.5, 103.0), (145.5, 95.35), (145.65, 95.2), (149.6, 95.2), (154.19, 90.61), (154.5, 90.74), (154.5, 94.5), (156.0, 98.1), (162.09, 98.1), (163.55, 96.6), (163.55, 92.93), (163.11, 91.91), (160.32, 89.11), (155.0, 88.76), (155.0, 84.65), (155.15, 84.5), (160.3, 84.5), (179.46, 65.54), (179.55, 65.5), (187.17, 65.5), (185.8, 67.5), (179.29, 67.5), (179.0, 99.5), (185.51, 99.5), (188.0, 101.5), (194.51, 101.5), (194.5, 65.5), (188.65, 65.5), (188.5, 65.35), (188.5, 50.15), (188.65, 50.0), (211.0, 50.0)]
+    zone GND ['In1.Cu'] outlines 1 holes [0] name '' islandmode 0 fillmode 0 thermalgap 0.508 spoke 0.508 locked False clr 500000
+      main verts: [(216.0, 120.5), (79.0, 120.5), (79.0, 49.5), (216.0, 49.5)]
+    zone GND ['In2.Cu'] outlines 1 holes [2] name '' islandmode 0 fillmode 0 thermalgap 0.508 spoke 0.508 locked False clr 300000
+      main verts: [(215.0, 54.0), (215.0, 116.0), (211.0, 120.0), (192.15, 120.0), (192.0, 119.85), (192.0, 116.0), (191.0, 115.0), (147.0, 115.0), (146.0, 116.0), (146.0, 119.85), (145.85, 120.0), (83.96, 120.0), (80.0, 116.0), (80.0, 54.0), (84.0, 50.0), (211.0, 50.0)]
+       hole bbox [154.7, 88.9, 163.4, 97.9]
+       hole bbox [138.3, 77.5, 142.8, 90.95]
+
+== STEP 16: Bash  Dump condensed R45, P1, P5, C39 footprint definitions
+    python3 - <<'EOF'
+    import re
+    s=open('project/bms-c1.kicad_pcb').read()
+    idx=[m.start() for m in re.finditer(r'\n\t\(footprint "', s)]
+    ends=idx[1:]+[s.find('\n\t(zone')]
+    for a,bnd in zip(idx,ends):
+        blk=s[a:bnd]
+        m=re.search(r'\(property "Reference" "([^"]+)"',blk)
+        if m and m.group(1) in ('R45','P1','P5','C39'):
+            # remove property blocks other than Reference for brevity
+            blk2=re.sub(r'\n\t\t\(property "(?!Reference)[^\n]*\n(?:\t\t\t.*\n)*?\t\t\)', '', blk)
+            blk2=re.sub(r'\(uuid "[^"]+"\)\s*','',blk2)
+            blk2=re.sub(r'\n\s*\n','\n',blk2)
+            blk2=re.sub(r'\s*\(stroke\s*\(width ([\d.]+)\)\s*\(type \w+\)\s*\)', r' (w \1)', blk2)
+            blk2=re.sub(r'\(start ([-\d.]+) ([-\d.]+)\)\s*\(end ([-\d.]+) ([-\d.]+)\)', r'(\1,\2)->(\3,\4)', blk2)
+            blk2=re.sub(r'\n\t\t\t',' ',blk2)
+            blk2=re.sub(r'\n\t\t\t\t+',' ',blk2)
+            blk2=re.sub(r'[ \t]+',' ',blk2)
+            print(blk2[:5000]); print('-----')
+    EOF
+   -- result
+     (footprint "LibreSolar:R_Shunt_5931_Kelvin"
+     (layer "F.Cu")
+     (at 134.32 148.985)
+     (descr "Current Measurement Resistor SMD 2512, reflow soldering, Vishay WSLF or Bourns CCS2H")
+     (tags "resistor 2512")
+     (property "Reference" "R45" (at 0 5 180) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15) ) )
+     )
+     (property ki_fp_filters "R_*Shunt*")
+     (path "/1a7f6efa-ef60-433d-acc0-6f9a9126bc57/081653d4-c4de-4ec6-a62a-8dab06d5ce62")
+     (sheetname "/Power Part/")
+     (sheetfile "power-part.kicad_sch")
+     (attr smd)
+     (duplicate_pad_numbers_are_jumpers no)
+     (fp_line (-2.4,-4)->(2.4,-4) (w 0.15) (layer "F.SilkS") )
+     (fp_line (2.4,4)->(-2.4,4) (w 0.15) (layer "F.SilkS") )
+     (fp_line (-8,-4.5)->(-8,4.5) (w 0.05) (layer "F.CrtYd") )
+     (fp_line (-8,-4.5)->(8,-4.5) (w 0.05) (layer "F.CrtYd") )
+     (fp_line (-8,4.5)->(8,4.5) (w 0.05) (layer "F.CrtYd") )
+     (fp_line (8,-4.5)->(8,4.5) (w 0.05) (layer "F.CrtYd") )
+     (fp_line (-7.5,-4)->(7.5,-4) (w 0.1) (layer "F.Fab") )
+     (fp_line (-7.5,4)->(-7.5,-4) (w 0.1) (layer "F.Fab") )
+     (fp_line (7.5,-4)->(7.5,4) (w 0.1) (layer "F.Fab") )
+     (fp_line (7.5,4)->(-7.5,4) (w 0.1) (layer "F.Fab") )
+     (fp_text user "${REFERENCE}" (at 0 0 180) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15) ) )
+     )
+     (pad "1" smd custom (at -5.4 0) (size 2.2 2.2) (layers "F.Cu" "F.Mask" "F.Paste") (net "/BAT-") (pinfunction "1") (pintype "passive") (options (clearance outline) (anchor circle) ) (primitives (gr_poly (pts (xy -2.8 -3.890909) (xy -2.788124 -4.000229) (xy -2.737456 -4.135386) (xy -2.650891 -4.250891) (xy -2.535386 -4.337456) (xy -2.400229 -4.388124) (xy -2.290908 -4.399999) (xy 2.290909 -4.4) (xy 2.400229 -4.388124) (xy 2.535386 -4.337456) (xy 2.650891 -4.250891) (xy 2.737456 -4.135386) (xy 2.788124 -4.000229) (xy 2.799999 -3.890908) (xy 2.8 -0.4) (xy 1.2 -0.4) (xy 1.2 0.4) (xy 2.8 0.4) (xy 2.8 3.890909) (xy 2.788124 4.000229) (xy 2.737456 4.135386) (xy 2.650891 4.250891) (xy 2.535386 4.337456) (xy 2.400229 4.388124) (xy 2.290908 4.399999) (xy -2.290909 4.4) (xy -2.400229 4.388124) (xy -2.535386 4.337456) (xy -2.650891 4.250891) (xy -2.737456 4.135386) (xy -2.788124 4.000229) (xy -2.799999 3.890908) ) (width 0) (fill yes) ) ) )
+     (pad "2" smd rect (at -3.3 0 180) (size 1.4 0.4) (layers "F.Cu" "F.Mask" "F.Paste") (pinfunction "2") (pintype "passive") )
+     (pad "3" smd rect (at 3.3 0 180) (size 1.4 0.4) (layers "F.Cu" "F.Mask" "F.Paste") (pinfunction "3") (pintype "passive") )
+     (pad "4" smd custom (at 5.4 0) (size 2.2 2.2) (layers "F.Cu" "F.Mask" "F.Paste") (net "/PACK-") (pinfunction "4") (pintype "passive") (options (clearance outline) (anchor circle) ) (primitives (gr_poly (pts (xy -2.8 0.4) (xy -1.2 0.4) (xy -1.2 -0.4) (xy -2.8 -0.4) (xy -2.8 -3.890909) (xy -2.788124 -4.000229) (xy -2.737456 -4.135386) (xy -2.650891 -4.250891) (xy -2.535386 -4.337456) (xy -2.400229 -4.388124) (xy -2.290908 -4.399999) (xy 2.290909 -4.4) (xy 2.400229 -4.388124) (xy 2.535386 -4.337456) (xy 2.650891 -4.250891) (xy 2.737456 -4.135386) (xy 2.788124 -4.000229) (xy 2.799999 -3.890908) (xy 2.8 3.890909) (xy 2.788124 4.000229) (xy 2.737456 4.135386) (xy 2.650891 4.250891) (xy 2.535386 4.337456) (xy 2.400229 4.388124) (xy 2.290908 4.399999) (xy -2.290909 4.4) (xy -2.400229 4.388124) (xy -2.535386 4.337456) (xy -2.650891 4.250891) (xy -2.737456 4.135386) (xy -2.788124 4.000229) (xy -2.799999 3.890908) ) (width 0) (fill yes) ) ) )
+     (embedded_fonts no)
+     (model "${KICAD6_3DMODEL_DIR}/LibreSolar.3dshapes/Bourns_CSS2H-5930.stp" (offset (xyz -7.5 -3.875 0) ) (scale (xyz 1 1 1) ) (rotate (xyz -90 0 0) )
+     )
+     )
+    -----
+    
+     (footprint "Capacitor_SMD:CP_Elec_10x10"
+     (layer "F.Cu")
+     (at 86.245 137.495)
+     (descr "SMD capacitor, aluminum electrolytic, Nichicon, 10.0x10.0mm")
+     (tags "capacitor electrolytic")
+    ... (103 more lines; use --full)
+
+== MODEL THINKS
+    The placement plan is settled, with the MOSFET groups facing each other beside P1 and the terminals, shunt and capacitor in a row below. I'll run a quick netlist check against the schematic, then start building.
+    
+
+== STEP 17: Bash  Export schematic netlist and list nets touching the 15 parts
+    kicad-cli sch export netlist --format kicadsexpr -o work/netlist.net project/bms-c1.kicad_sch 2>&1 | tail -2; python3 - <<'EOF'
+    import re
+    s=open('work/netlist.net').read()
+    want={'C39','P1','P2','P3','P4','P5','Q2','Q3','Q4','Q5','Q6','Q7','Q8','Q9','R45'}
+    nets=re.findall(r'\(net \(code "?\d+"?\) \(name "([^"]*)"\)(.*?)(?=\n    \(net |\Z)', s, re.S)
+    for name, body in nets:
+        nodes=re.findall(r'\(node \(ref "([^"]+)"\) \(pin "([^"]+)"\)', body)
+        mine=[(r,p) for r,p in nodes if r in want]
+        if mine:
+            print(name, "| on-board:", mine, "| other parts:", len(nodes)-len(mine))
+    EOF
+   -- result
+    (Bash completed with no output)
+
+== STEP 18: Bash  Check netlist export output format
+    ls -la work/; head -c 1500 work/netlist.net; grep -n '(net (code' work/netlist.net | head -5; grep -c "(net " work/netlist.net
+   -- result
+    total 428
+    drwxr-xr-x 4 kicad kicad    128 Dec 11 01:26 .
+    drwxr-xr-x 6 kicad kicad    192 Dec 11 01:17 ..
+    -rw-r--r-- 1 kicad kicad  67346 Dec 11 01:18 drc_base.json
+    -rw-r--r-- 1 kicad kicad 365798 Dec 11 01:26 netlist.net
+    (export
+    	(version "E")
+    	(design
+    		(source "/home/workdir/project/bms-c1.kicad_sch")
+    		(date "2026-12-11T01:26:05")
+    		(tool "Eeschema 10.0.8")
+    		(sheet
+    			(number "1")
+    			(name "/")
+    			(tstamps "/")
+    			(title_block
+    				(title "Libre Solar BMS C1")
+    				(company "Libre Solar Technologies GmbH")
+    				(rev "0.4.2")
+    				(date "2026-03-29")
+    				(source "bms-c1.kicad_sch")
+    				(comment
+    					(number "1")
+    					(value "Website: https://libre.solar")
+    				)
+    				(comment
+    					(number "2")
+    					(value "Author: Martin Jäger")
+    				)
+    				(comment
+    					(number "3")
+    					(value "License: CERN-OHL-W")
+    				)
+    				(comment
+    					(number "4")
+    					(value "")
+    				)
+    				(comment
+    					(number "5")
+    					(value "")
+    ... (47 more lines; use --full)
+
+== STEP 19: Bash  List schematic nets touching the 15 on-board parts
+    python3 - <<'EOF'
+    import re
+    s=open('work/netlist.net').read()
+    want={'C39','P1','P2','P3','P4','P5','Q2','Q3','Q4','Q5','Q6','Q7','Q8','Q9','R45'}
+    i=s.find('(nets')
+    body=s[i:]
+    blocks=re.split(r'\n\t\t\(net\n', body)[1:]
+    for blk in blocks:
+        name=re.search(r'\(name "([^"]*)"\)', blk).group(1)
+        nodes=re.findall(r'\(node\s*\(ref "([^"]+)"\)\s*\(pin "([^"]+)"\)', blk)
+        mine=sorted((r,p) for r,p in nodes if r in want)
+        if mine:
+            print(name, "| on-board:", mine, "| other-part pins:", len(nodes)-len(mine))
+    EOF
+   -- result
+    /BAT+ | on-board: [('C39', '1'), ('P1', '1'), ('Q2', '2'), ('Q3', '2'), ('Q4', '2'), ('Q5', '2')] | other-part pins: 8
+    /BAT- | on-board: [('C39', '2'), ('P2', '1'), ('R45', '1')] | other-part pins: 4
+    /BQ76952/SHUNT_N | on-board: [('R45', '3')] | other-part pins: 1
+    /BQ76952/SHUNT_P | on-board: [('R45', '2')] | other-part pins: 1
+    /CHG+ | on-board: [('P5', '1'), ('Q2', '3'), ('Q3', '3'), ('Q4', '3'), ('Q5', '3'), ('Q6', '3'), ('Q7', '3'), ('Q8', '3'), ('Q9', '3')] | other-part pins: 4
+    /PACK+ | on-board: [('P3', '1'), ('Q6', '2'), ('Q7', '2'), ('Q8', '2'), ('Q9', '2')] | other-part pins: 13
+    /PACK- | on-board: [('P4', '1'), ('R45', '4')] | other-part pins: 3
+    Net-(Q2-G) | on-board: [('Q2', '1')] | other-part pins: 1
+    Net-(Q3-G) | on-board: [('Q3', '1')] | other-part pins: 1
+    Net-(Q4-G) | on-board: [('Q4', '1')] | other-part pins: 1
+    Net-(Q5-G) | on-board: [('Q5', '1')] | other-part pins: 1
+    Net-(Q6-G) | on-board: [('Q6', '1')] | other-part pins: 1
+    Net-(Q7-G) | on-board: [('Q7', '1')] | other-part pins: 1
+    Net-(Q8-G) | on-board: [('Q8', '1')] | other-part pins: 1
+    Net-(Q9-G) | on-board: [('Q9', '1')] | other-part pins: 1
+
+== STEP 20: Bash  Back up original project and probe pcbnew API signatures
+    mkdir -p work/orig && cp -n project/* work/orig/ 2>/dev/null; ls work/orig | head -20; python3 - <<'EOF'
+    import pcbnew, inspect
+    b=pcbnew.LoadBoard('work/orig/bms-c1.kicad_pcb')
+    o=pcbnew.SHAPE_POLY_SET()
+    try:
+        print(b.GetBoardPolygonOutlines.__doc__)
+        r=b.GetBoardPolygonOutlines(o, True)
+        print("ok", r, o.OutlineCount(), o.Outline(0).PointCount())
+    except Exception as e:
+        print("ERR", e)
+    print(pcbnew.SHAPE_POLY_SET.Deflate.__doc__)
+    print(pcbnew.SHAPE_POLY_SET.BooleanIntersection.__doc__)
+    print([n for n in dir(pcbnew) if 'CORNER_STRATEGY' in n or 'ISLAND_REMOVAL' in n or 'ZONE_CONNECTION' in n or 'VIATYPE' in n])
+    print(pcbnew.PCB_VIA.SetWidth.__doc__)
+    print(pcbnew.ZONE.SetLocalClearance.__doc__)
+    print(pcbnew.ZONE_FILLER.Fill.__doc__)
+    EOF
+   -- result
+    bms-c1.kicad_pcb
+    bms-c1.kicad_prl
+    bms-c1.kicad_pro
+    bms-c1.kicad_sch
+    bq76952.kicad_sch
+    esp32-c3.kicad_sch
+    fp-lib-table
+    libre_solar.kicad_wks
+    power-part.kicad_sch
+    power_supply.kicad_sch
+    sym-lib-table
+    GetBoardPolygonOutlines(BOARD self, SHAPE_POLY_SET aOutlines, bool aInferOutlineIfNecessary, OUTLINE_ERROR_HANDLER * aErrorHandler=None, bool aAllowUseArcsInPolygons=False, bool aIncludeNPTHAsOutlines=False) -> bool
+    ok True 1 94
+    Deflate(SHAPE_POLY_SET self, int aAmount, CORNER_STRATEGY aCornerStrategy, int aMaxError)
+    
+    BooleanIntersection(SHAPE_POLY_SET self, SHAPE_POLY_SET b)
+    BooleanIntersection(SHAPE_POLY_SET self, SHAPE_POLY_SET a, SHAPE_POLY_SET b)
+    
+    ['CORNER_STRATEGY_ALLOW_ACUTE_CORNERS', 'CORNER_STRATEGY_CHAMFER_ACUTE_CORNERS', 'CORNER_STRATEGY_CHAMFER_ALL_CORNERS', 'CORNER_STRATEGY_ROUND_ACUTE_CORNERS', 'CORNER_STRATEGY_ROUND_ALL_CORNERS', 'ISLAND_REMOVAL_MODE_ALWAYS', 'ISLAND_REMOVAL_MODE_AREA', 'ISLAND_REMOVAL_MODE_NEVER', 'VIATYPE_BLIND', 'VIATYPE_BURIED', 'VIATYPE_MICROVIA', 'VIATYPE_NOT_DEFINED', 'VIATYPE_THROUGH', 'ZLO_FORCE_NO_ZONE_CONNECTION', 'ZONE_CONNECTION_FULL', 'ZONE_CONNECTION_INHERITED', 'ZONE_CONNECTION_NONE', 'ZONE_CONNECTION_THERMAL', 'ZONE_CONNECTION_THT_THERMAL']
+    
+    SetWidth(PCB_VIA self, int aWidth)
+    SetWidth(PCB_VIA self, PCB_LAYER_ID aLayer, int aWidth)
+    
+    SetLocalClearance(ZONE self, std::optional< int > aClearance)
+    Fill(ZONE_FILLER self, ZONES aZones, bool aCheck=False, wxWindow * aParent=None) -> bool
+
+== MODEL THINKS
+    The board nets match the schematic and the API is healthy; I'm writing the build script next, which places parts, adds wide power tracks and copper pours with stitching vias, and refills the planes.
+    
+
+== STEP 21: Write  /home/workdir/scripts/build.py
+    #!/usr/bin/env python3
+    """Place and route the power stage of bms-c1.
+    
+    Always starts from the untouched board (argv[1]) and writes the result to argv[2],
+    so it can be re-run safely.
+    """
+    import math
+    import sys
+    
+    import pcbnew
+    
+    SRC, DST = sys.argv[1], sys.argv[2]
+    MM = pcbnew.FromMM
+    
+    
+    def P(x, y):
+        return pcbnew.VECTOR2I(MM(x), MM(y))
+    
+    
+    board = pcbnew.LoadBoard(SRC)
+    fps = {fp.GetReference(): fp for fp in board.GetFootprints()}
+    F, B, I1, I2 = pcbnew.F_Cu, pcbnew.B_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu
+    
+    # --------------------------------------------------------------------------
+    # Placement
+    # --------------------------------------------------------------------------
+    XL, XR = 92.0, 113.5                 # MOSFET column centres
+    ROWS = [56.2, 67.0, 77.8, 88.6]      # MOSFET row centres
+    LEFT = ["Q6", "Q7", "Q8", "Q9"]      # PACK+ side, source to the left
+    RIGHT = ["Q2", "Q3", "Q4", "Q5"]     # BAT+ side, source to the right
+    P1 = (130.0, 101.0)                  # locked
+    P2 = (105.0, 101.0)                  # BAT-
+    P3 = (86.0, 101.0)                   # PACK+
+    P4 = (86.0, 114.3)                   # PACK-
+    P5 = (102.75, 54.4)                  # CHG+ wire pad
+    C39 = (117.3, 101.0)
+    R45 = (99.6, 114.3)
+    
+    place = {"P2": (*P2, 0), "P3": (*P3, 0), "P4": (*P4, 0), "P5": (*P5, 0),
+             "C39": (*C39, 180), "R45": (*R45, 180)}
+    for ref, y in zip(LEFT, ROWS):
+        place[ref] = (XL, y, 0)
+    for ref, y in zip(RIGHT, ROWS):
+        place[ref] = (XR, y, 180)
+    
+    assert fps["P1"].IsLocked()
+    for ref, (x, y, rot) in place.items():
+        fp = fps[ref]
+        fp.SetPosition(P(x, y))
+        fp.SetOrientationDegrees(rot)
+    
+    # Reference designators: keep them on the board, clear of pads and of each other
+    ref_text = {"P5": (P5[0], 58.4, 0), "C39": (C39[0], 107.2, 0), "R45": (R45[0], 109.3, 0),
+                "P2": (P2[0], P2[1] - 5.842, 0), "P3": (P3[0], P3[1] - 5.842, 0),
+                "P4": (P4[0], P4[1] - 5.842, 0)}
+    for ref, y in zip(LEFT, ROWS):
+        ref_text[ref] = (XL + 7.75, y + (3.6 if y == ROWS[0] else 0.0), 90)
+    for ref, y in zip(RIGHT, ROWS):
+        ref_text[ref] = (XR - 7.75, y + (3.6 if y == ROWS[0] else 0.0), 90)
+    for ref, (x, y, ang) in ref_text.items():
+        t = fps[ref].Reference()
+        t.SetPosition(P(x, y))
+        t.SetTextAngleDegrees(ang)
+    
+    nets = board.GetNetsByName()
+    
+    
+    def net(name):
+        return nets[name]
+    
+    
+    # --------------------------------------------------------------------------
+    # Tracks: a wide backbone, every segment ends on a pad anchor or a junction
+    # --------------------------------------------------------------------------
+    def track(netname, pts, width, layer=F):
+        for a, b in zip(pts, pts[1:]):
+            t = pcbnew.PCB_TRACK(board)
+            t.SetStart(P(*a))
+            t.SetEnd(P(*b))
+            t.SetWidth(MM(width))
+            t.SetLayer(layer)
+            t.SetNet(net(netname))
+            board.Add(t)
+    
+    
+    XLT, XRT = 83.6, 121.9               # source bus trunks
+    XLS, XRS = XL - 4.25, XR + 4.25      # source pad anchors
+    XLD, XRD = XL + 3.8, XR - 3.8        # drain pad anchors
+    
+    # PACK+ : P3 -> trunk -> Q6..Q9 sources
+    ys = [y + 0.6 for y in ROWS]
+    track("/PACK+", [(XLT, y) for y in ys] + [(XLT, 98.6), P3], 2.5)
+    for y in ys:
+        track("/PACK+", [(XLT, y), (XLS, y)], 2.0)
+    
+    # BAT+ : P1 -> C39 -> trunk -> Q2..Q5 sources
+    ys = [y - 0.6 for y in ROWS]
+    c39_p = (C39[0] + 4.0, C39[1])       # C39 pad 1 (part is rotated 180)
+    c39_n = (C39[0] - 4.0, C39[1])       # C39 pad 2
+    track("/BAT+", [(XRT, y) for y in ys] + [(XRT, 100.4), c39_p], 2.5)
+    track("/BAT+", [c39_p, P1], 2.0)
+    for y in ys:
+        track("/BAT+", [(XRT, y), (XRS, y)], 2.0)
+    
+    # CHG+ : both drain columns, a cross link per row, and P5
+    track("/CHG+", [(XLD, y) for y in ROWS], 3.0)
+    track("/CHG+", [(XRD, y) for y in ROWS], 3.0)
+    track("/CHG+", [(XLD, ROWS[0]), (P5[0], ROWS[0]), (XRD, ROWS[0])], 3.0)
+    track("/CHG+", [P5, (P5[0], ROWS[0])], 3.0)
+    for y in ROWS[1:]:
+        track("/CHG+", [(XLD, y), (XRD, y)], 3.0)
+    
+    # BAT- : P2 -> C39, P2 -> shunt ; PACK- : P4 -> shunt
+    track("/BAT-", [P2, c39_n], 2.0)
+    track("/BAT-", [P2, (R45[0] + 5.4, R45[1])], 2.0)
+    track("/PACK-", [P4, (R45[0] - 5.4, R45[1])], 2.0)
+    
+    # --------------------------------------------------------------------------
+    # Copper pours
+    # --------------------------------------------------------------------------
+    edge = pcbnew.SHAPE_POLY_SET()
+    board.GetBoardPolygonOutlines(edge, True)
+    inset = pcbnew.SHAPE_POLY_SET(edge)
+    inset.Deflate(MM(0.4), pcbnew.CORNER_STRATEGY_ROUND_ALL_CORNERS, MM(0.005))
+    
+    
+    def poly(pts, clip=False):
+        sp = pcbnew.SHAPE_POLY_SET()
+        sp.NewOutline()
+        for x, y in pts:
+            sp.Append(MM(x), MM(y))
+        if clip:
+            sp.BooleanIntersection(inset)
+            sp.Simplify()
+            assert sp.OutlineCount() == 1
+        return sp
+    
+    
+    def lset(layers):
+        ls = pcbnew.LSET()
+        for l in layers:
+            ls.AddLayer(l)
+        return ls
+    
+    
+    zone_polys = []                      # (netname, layers, SHAPE_POLY_SET) for via placement
+    
+    
+    def zone(netname, layers, pts, clip=False, name=""):
+        sp = poly(pts, clip)
+        z = pcbnew.ZONE(board)
+        z.SetLayerSet(lset(layers))
+        z.SetNet(net(netname))
+        z.SetZoneName(name)
+        z.SetAssignedPriority(1)                         # above the GND planes
+        z.SetLocalClearance(MM(0.5))
+        z.SetMinThickness(MM(0.25))
+        z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)  # solid: these carry the pack current
+        z.SetThermalReliefGap(MM(0.5))
+        z.SetThermalReliefSpokeWidth(MM(0.5))
+        z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+        o = z.Outline()
+        o.NewOutline()
+        ol = sp.Outline(0)
+        for i in range(ol.PointCount()):
+            o.Append(ol.CPoint(i).x, ol.CPoint(i).y)
+        z.SetIsFilled(False)
+        board.Add(z)
+        zone_polys.append((netname, layers, sp))
+        return z
+    
+    
+    INNER = [I1, I2, B]
+    ALL = [F, I1, I2, B]
+    
+    # PACK+ : bus down the left edge to P3
+    zone("/PACK+", [F], [(80.4, 50.4), (88.9, 50.4), (88.9, 94.6), (91.5, 94.6),
+                         (91.5, 106.7), (80.4, 106.7)], clip=True, name="PACK+ top")
+    zone("/PACK+", INNER, [(80.4, 50.4), (88.9, 50.4), (88.9, 94.6), (91.5, 94.6),
+                           (91.5, 102.5), (80.4, 102.5)], clip=True, name="PACK+ inner/bottom")
+    # CHG+ : all eight drains and the channel between the columns
+    zone("/CHG+", ALL, [(89.9, 50.4), (115.6, 50.4), (115.6, 93.9), (89.9, 93.9)], name="CHG+")
+    # BAT+ : bus down the right side to C39 and P1
+    zone("/BAT+", [F], [(116.6, 50.4), (125.5, 50.4), (125.5, 94.6), (136.0, 94.6),
+                        (136.0, 107.2), (116.6, 107.2)], name="BAT+ top")
+    zone("/BAT+", INNER, [(116.6, 50.4), (125.5, 50.4), (125.5, 94.6), (136.0, 94.6),
+                          (136.0, 102.5), (116.6, 102.5)], name="BAT+ inner/bottom")
+    # BAT- : P2, C39 and the shunt
+    zone("/BAT-", [F], [(99.6, 95.5), (115.4, 95.5), (115.4, 106.5), (108.1, 106.5),
+                        (108.1, 119.0), (102.2, 119.0), (102.2, 106.5), (99.6, 106.5)], name="BAT-")
+    # PACK- : shunt and P4
+    zone("/PACK-", [F], [(80.4, 108.6), (97.0, 108.6), (97.0, 119.6), (80.4, 119.6)],
+         clip=True, name="PACK-")
+    
+    # --------------------------------------------------------------------------
+    # Stitching vias: tie the source buses on F.Cu to the pours on the other layers
+    # --------------------------------------------------------------------------
+    VIA_D, VIA_H = 0.8, 0.4
+    edge_chain = edge.Outline(0)
+    
+    # everything a via must stay off: pad copper (any net), with a margin
+    pad_shapes = []
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            for lay in (F, B):
+                if pad.IsOnLayer(lay):
+                    sp = pcbnew.SHAPE_POLY_SET()
+                    pad.TransformShapeToPolygon(sp, lay, MM(0.45 + VIA_D / 2), MM(0.01),
+                                                pcbnew.ERROR_OUTSIDE)
+                    pad_shapes.append(sp)
+    
+    
+    def via_ok(x, y, region):
+        p = P(x, y)
+        if not region.Contains(p):
+            return False
+        # keep the whole via well inside the pour and the board
+        if region.Outline(0).Distance(p, True) < MM(VIA_D / 2 + 0.45):
+            return False
+        if edge_chain.Distance(p, True) < MM(VIA_D / 2 + 0.7):
+            return False
+        return not any(sp.Contains(p) for sp in pad_shapes)
+    
+    
+    placed = []
+    
+    
+    def add_via(netname, x, y):
+        if any(math.hypot(x - a, y - b) < 1.25 for a, b in placed):
+            return
+        v = pcbnew.PCB_VIA(board)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetLayerPair(F, B)
+        v.SetPosition(P(x, y))
+        v.SetWidth(F, MM(VIA_D))
+        v.SetDrill(MM(VIA_H))
+        v.SetNet(net(netname))
+        board.Add(v)
+        placed.append((x, y))
+    
+    
+    def stitch(netname, region, cols, y0, y1, pitch):
+        n = 0
+        for ci, x in enumerate(cols):
+            y = y0 + (pitch / 2 if ci % 2 else 0.0)
+            while y <= y1 + 1e-6:
+                if via_ok(x, y, region):
+                    add_via(netname, x, y)
+                    n += 1
+                y += pitch
+        return n
+    
+    
+    def ring(netname, region, centre, radius, step_deg):
+        n = 0
+        a = 0.0
+        while a < 360:
+            x = centre[0] + radius * math.cos(math.radians(a))
+            y = centre[1] + radius * math.sin(math.radians(a))
+            if via_ok(round(x, 3), round(y, 3), region):
+                add_via(netname, round(x, 3), round(y, 3))
+                n += 1
+            a += step_deg
+        return n
+    
+    
+    packp_inner = zone_polys[1][2]
+    batp_inner = zone_polys[4][2]
+    counts = {}
+    # along the source buses
+    counts["PACK+ bus"] = stitch("/PACK+", packp_inner, [81.5, 82.9, 84.3], 52.0, 94.0, 2.0)
+    counts["BAT+ bus"] = stitch("/BAT+", batp_inner, [121.2, 122.6, 124.0], 52.0, 94.0, 2.0)
+    # around the terminals, where the current has to come back up to the top layer
+    counts["P3 ring"] = ring("/PACK+", packp_inner, P3, 5.95, 15)
+    counts["P1 ring"] = ring("/BAT+", batp_inner, P1, 5.95, 15)
+    counts["P1 ring2"] = ring("/BAT+", batp_inner, P1, 7.45, 12)
+    counts["BAT+ block"] = stitch("/BAT+", batp_inner, [117.6, 119.1, 120.6, 122.1, 123.6], 95.5, 99.0, 1.5)
+    print("vias:", counts, "total", len(placed))
+    
+    # --------------------------------------------------------------------------
+    # Fill every zone (the existing GND planes must flow around the new copper)
+    # --------------------------------------------------------------------------
+    board.BuildConnectivity()
+    filler = pcbnew.ZONE_FILLER(board)
+    filler.Fill(board.Zones())
+    board.BuildConnectivity()
+    pcbnew.SaveBoard(DST, board)
+    print("saved", DST)
+   -- result
+    File created successfully at: /home/workdir/scripts/build.py (file state is current in your context — no need to Read it back)
+
+== STEP 22: Bash  Run the build script and check which project files changed
+    python3 scripts/build.py work/orig/bms-c1.kicad_pcb project/bms-c1.kicad_pcb 2>&1 | tail -20 && ls -la project/ && diff <(python3 -c "import json;print(json.dumps(json.load(open('work/orig/bms-c1.kicad_pro')),sort_keys=True,indent=1))") <(python3 -c "import json;print(json.dumps(json.load(open('project/bms-c1.kicad_pro')),sort_keys=True,indent=1))") | head -20
+   -- result
+    vias: {'PACK+ bus': 64, 'BAT+ bus': 65, 'P3 ring': 7, 'P1 ring': 6, 'P1 ring2': 4, 'BAT+ block': 13} total 155
+    saved project/bms-c1.kicad_pcb
+    total 2060
+    drwxr-xr-x 13 kicad kicad     416 Dec 11 01:28 .
+    drwxr-xr-x  6 kicad kicad     192 Dec 11 01:17 ..
+    -rw-r--r--  1 kicad kicad 1165601 Dec 11 01:28 bms-c1.kicad_pcb
+    -rw-r--r--  1 kicad kicad    2293 Dec 11 01:15 bms-c1.kicad_prl
+    -rw-r--r--  1 kicad kicad   17391 Dec 11 01:28 bms-c1.kicad_pro
+    -rw-r--r--  1 kicad kicad  264295 Dec 11 01:14 bms-c1.kicad_sch
+    -rw-r--r--  1 kicad kicad  259180 Dec 11 01:14 bq76952.kicad_sch
+    -rw-r--r--  1 kicad kicad  111547 Dec 11 01:14 esp32-c3.kicad_sch
+    -rw-r--r--  1 kicad kicad     265 Dec 11 01:14 fp-lib-table
+    -rw-r--r--  1 kicad kicad   22715 Dec 11 01:14 libre_solar.kicad_wks
+    -rw-r--r--  1 kicad kicad  171530 Dec 11 01:14 power-part.kicad_sch
+    -rw-r--r--  1 kicad kicad   66072 Dec 11 01:14 power_supply.kicad_sch
+    -rw-r--r--  1 kicad kicad     284 Dec 11 01:14 sym-lib-table
+    539,540c539,540
+    <   "net_colors": null,
+    <   "netclass_assignments": null,
+    ---
+    >   "net_colors": {},
+    >   "netclass_assignments": {},
+
+== STEP 23: Bash  Restore original project file and run DRC on the built board
+    ls -la work/orig/bms-c1.kicad_pro; cp work/orig/bms-c1.kicad_pro project/bms-c1.kicad_pro
+    cat > scripts/drc.sh <<'EOF'
+    #!/bin/bash
+    # usage: drc.sh board.kicad_pcb out.json
+    kicad-cli pcb drc --severity-all --format json -o "$2" "$1" 2>&1 | tail -3
+    python3 - "$2" <<'PY'
+    import json, collections, sys
+    d=json.load(open(sys.argv[1]))
+    for k in ('violations','unconnected_items'):
+        c=collections.Counter((v['type'],v['severity']) for v in d.get(k,[]))
+        print(k, len(d.get(k,[])), dict(c))
+    seen=collections.Counter()
+    for v in d.get('violations',[])+d.get('unconnected_items',[]):
+        if v['type'] in ('footprint_type_mismatch','lib_footprint_issues','lib_footprint_mismatch'): continue
+        seen[v['type']]+=1
+        if seen[v['type']]>12: continue
+        print(v['type'], '|', v['description'], '|', [(i['description'], round(i['pos']['x'],2), round(i['pos']['y'],2)) for i in v['items']])
+    PY
+    EOF
+    chmod +x scripts/drc.sh && scripts/drc.sh project/bms-c1.kicad_pcb work/drc1.json
+   -- result
+    -rw-r--r-- 1 kicad kicad 17395 Dec 11 01:27 work/orig/bms-c1.kicad_pro
+    Found 81 violations
+    Found 29 unconnected items
+    Saved DRC Report to work/drc1.json
+    violations 81 {('clearance', 'error'): 3, ('isolated_copper', 'warning'): 63, ('footprint_type_mismatch', 'warning'): 8, ('lib_footprint_issues', 'warning'): 5, ('lib_footprint_mismatch', 'warning'): 2}
+    unconnected_items 29 {('unconnected_items', 'error'): 29}
+    clearance | Clearance violation ( clearance 0.2000 mm; actual 0.1570 mm) | [('Track [/PACK+] on F.Cu, length 9.4000 mm', 83.6, 89.2), ('Via [GND] on F.Cu - B.Cu', 81.79, 96.79)]
+    clearance | Clearance violation ( clearance 0.2000 mm; actual 0.0964 mm) | [('Track [/BAT+] on F.Cu, length 10.8000 mm', 121.9, 55.6), ('Via [GND] on F.Cu - B.Cu', 121.2, 54.0)]
+    clearance | Clearance violation ( clearance 0.2000 mm; actual 0.1400 mm) | [('Via [GND] on F.Cu - B.Cu', 124.25, 99.46), ('Track [/BAT+] on F.Cu, length 8.7000 mm', 121.3, 101.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on F.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on F.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on B.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    unconnected_items | Missing connection between items | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5), ('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+
+== MODEL THINKS
+    Some stitching vias were silently reassigned to GND because stale ground-plane fills survived the connectivity rebuild. I'm clearing those fills and adding a check that every via keeps its intended net.
+    
+
+== STEP 24: Bash  Rebuild with stale fills cleared and re-run DRC
+    python3 - <<'EOF'
+    s=open('scripts/build.py').read()
+    s=s.replace('''board = pcbnew.LoadBoard(SRC)
+    ''','''board = pcbnew.LoadBoard(SRC)
+    # The stored plane fills predate the new parts; drop them so that nothing connects to stale copper
+    for z in board.Zones():
+        z.UnFill()
+    ''')
+    s=s.replace('''    board.Add(v)
+        placed.append((x, y))
+    ''','''    board.Add(v)
+        placed.append((x, y))
+        via_nets.append((v, netname))
+    ''')
+    s=s.replace('''placed = []
+    ''','''placed = []
+    via_nets = []
+    ''')
+    s=s.replace('''board.BuildConnectivity()
+    filler = pcbnew.ZONE_FILLER(board)
+    filler.Fill(board.Zones())
+    board.BuildConnectivity()
+    ''','''filler = pcbnew.ZONE_FILLER(board)
+    filler.Fill(board.Zones())
+    board.BuildConnectivity()
+    bad = [(v.GetPosition(), v.GetNetname(), n) for v, n in via_nets if v.GetNetname() != n]
+    assert not bad, "via nets changed: %r" % bad[:5]
+    ''')
+    open('scripts/build.py','w').write(s)
+    EOF
+    python3 scripts/build.py work/orig/bms-c1.kicad_pcb project/bms-c1.kicad_pcb 2>&1 | tail -5 && cp work/orig/bms-c1.kicad_pro project/bms-c1.kicad_pro && scripts/drc.sh project/bms-c1.kicad_pcb work/drc2.json
+   -- result
+    vias: {'PACK+ bus': 64, 'BAT+ bus': 65, 'P3 ring': 7, 'P1 ring': 6, 'P1 ring2': 4, 'BAT+ block': 13} total 155
+    saved project/bms-c1.kicad_pcb
+    Found 19 violations
+    Found 0 unconnected items
+    Saved DRC Report to work/drc2.json
+    violations 19 {('isolated_copper', 'warning'): 4, ('footprint_type_mismatch', 'warning'): 8, ('lib_footprint_issues', 'warning'): 5, ('lib_footprint_mismatch', 'warning'): 2}
+    unconnected_items 0 {}
+    isolated_copper | Isolated copper fill | [('Zone [GND] on F.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on B.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+
+== MODEL SAYS
+    DRC is now clean of anything new: 0 unconnected connections and 0 errors; the 19 remaining warnings are the same 19 the untouched board already had. Rendering to check it visually.
+
+== STEP 25: Bash  Render the four copper layers of the built board
+    rm -rf layers && mkdir -p layers renders && kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu,In1.Cu,In2.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/ project/bms-c1.kicad_pcb >/dev/null && for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done; ls layers/*.png
+
+== STEP 26: Read  /home/workdir/layers/bms-c1-F_Cu.png
+    {
+      "file_path": "/home/workdir/layers/bms-c1-F_Cu.png"
+    }
+   -- result
+    layers/bms-c1-B_Cu.png
+    layers/bms-c1-F_Cu.png
+    layers/bms-c1-In1_Cu.png
+    layers/bms-c1-In2_Cu.png
+   -- result
+    [image]
+
+== STEP 27: Bash  Crop a high-resolution view of the power area on the front layer
+    rsvg-convert -h 4200 -b white layers/bms-c1-F_Cu.svg -o work/bigF.png && python3 -c "
+    from PIL import Image
+    im=Image.open('work/bigF.png'); print(im.size)
+    s=im.size[0]/135.1
+    def crop(x0,y0,x1,y1,name):
+        im.crop((int((x0-79.95)*s),int((y0-49.95)*s),int((x1-79.95)*s),int((y1-49.95)*s))).save(name)
+    crop(79.5,49.5,137.5,120.5,'work/F_left.png')
+    "
+
+== STEP 28: Read  /home/workdir/work/F_left.png
+    {
+      "file_path": "/home/workdir/work/F_left.png"
+    }
+   -- result
+    (8102, 4200)
+   -- result
+    [image]
+
+== STEP 29: Bash  Compose left-area views of the inner and back layers
+    python3 -c "
+    from PIL import Image
+    for n in ('B_Cu','In1_Cu','In2_Cu'):
+        im=Image.open('layers/bms-c1-%s.png'%n)
+        s=im.size[0]/135.1
+        im.crop((0,0,int(62*s),im.size[1])).save('work/%s_left.png'%n)
+    ims=[Image.open('work/%s_left.png'%n) for n in ('In1_Cu','In2_Cu','B_Cu')]
+    w=sum(i.size[0] for i in ims)+40; h=ims[0].size[1]
+    out=Image.new('RGB',(w,h),'white'); x=0
+    for i in ims:
+        out.paste(i,(x,0)); x+=i.size[0]+20
+    out.save('work/inner_left.png'); print(out.size)
+    "
+
+== STEP 30: Read  /home/workdir/work/inner_left.png
+    {
+      "file_path": "/home/workdir/work/inner_left.png"
+    }
+   -- result
+    (4024, 1500)
+   -- result
+    [image]
+
+== MODEL THINKS
+    Power layers look right on all four layers, with GND planes around them. I'm adding a few stitching vias near PACK+, then running connectivity and outline checks.
+    
+
+== STEP 31: Bash  Rebuild with extra vias, re-run DRC and independent verification
+    python3 - <<'EOF'
+    s=open('scripts/build.py').read()
+    old='''counts["BAT+ block"] = stitch('''
+    new='''counts["PACK+ block"] = stitch("/PACK+", packp_inner, [81.5, 82.9, 84.3, 85.7, 87.1, 88.5, 89.9], 95.6, 98.6, 1.5)
+    counts["BAT+ block"] = stitch('''
+    assert old in s
+    s=s.replace(old,new)
+    open('scripts/build.py','w').write(s)
+    EOF
+    python3 scripts/build.py work/orig/bms-c1.kicad_pcb project/bms-c1.kicad_pcb 2>&1 | tail -3 && cp work/orig/bms-c1.kicad_pro project/bms-c1.kicad_pro && scripts/drc.sh project/bms-c1.kicad_pcb work/drc3.json
+    cat > scripts/verify.py <<'EOF'
+    import sys, pcbnew
+    orig = pcbnew.LoadBoard(sys.argv[1]); new = pcbnew.LoadBoard(sys.argv[2])
+    mm = pcbnew.ToMM
+    ok = True
+    def check(cond, msg):
+        global ok
+        print(("PASS " if cond else "FAIL ") + msg); ok = ok and cond
+    
+    fo = {f.GetReference(): f for f in orig.GetFootprints()}
+    fn = {f.GetReference(): f for f in new.GetFootprints()}
+    check(set(fo) == set(fn), "same 15 footprints (%d)" % len(fn))
+    # P1 untouched
+    p1o, p1n = fo["P1"], fn["P1"]
+    check(p1o.GetPosition() == p1n.GetPosition() and p1o.GetOrientationDegrees() == p1n.GetOrientationDegrees() and p1n.IsLocked(), "P1 unmoved and still locked at (%.3f, %.3f)" % (mm(p1n.GetPosition().x), mm(p1n.GetPosition().y)))
+    # pad nets unchanged
+    def padnets(b):
+        return sorted((f.GetReference(), p.GetNumber(), p.GetNetname()) for f in b.GetFootprints() for p in f.Pads())
+    check(padnets(orig) == padnets(new), "every pad keeps its net")
+    # GND zone outlines unchanged
+    def gnd(b):
+        out = []
+        for z in b.Zones():
+            if z.GetNetname() == "GND":
+                o = z.Outline()
+                out.append((sorted(z.GetLayerSet().Seq()), z.GetAssignedPriority(), o.TotalVertices(), o.BBox().GetLeft(), o.BBox().GetTop(), o.BBox().GetRight(), o.BBox().GetBottom(), round(o.Area())))
+        return sorted(out)
+    check(gnd(orig) == gnd(new), "GND plane outlines unchanged (%d zones)" % len(gnd(new)))
+    # every footprint inside the board outline, on the front, none left in the parking rows
+    edge = pcbnew.SHAPE_POLY_SET(); new.GetBoardPolygonOutlines(edge, True)
+    allin = True
+    for r, f in sorted(fn.items()):
+        cy = f.GetCourtyard(pcbnew.F_CrtYd)
+        out = pcbnew.SHAPE_POLY_SET(cy); out.BooleanSubtract(edge)
+        inside = out.OutlineCount() == 0 or out.Area() < 1
+        # distance courtyard -> edge
+        d = min(edge.Outline(0).Distance(cy.Outline(0).CPoint(i), True) for i in range(cy.Outline(0).PointCount()))
+        if not inside: allin = False
+        print("   %-4s at (%7.3f, %7.3f) rot %5.1f  %s  courtyard-to-edge %.2f mm" % (r, mm(f.GetPosition().x), mm(f.GetPosition().y), f.GetOrientationDegrees(), "inside" if inside else "OUTSIDE", mm(d)))
+    check(allin, "all courtyards inside the board outline")
+    # connectivity with zones removed: do the tracks/vias alone join everything?
+    new.BuildConnectivity()
+    check(new.GetConnectivity().GetUnconnectedCount(False) == 0, "unconnected with pours: %d" % new.GetConnectivity().GetUnconnectedCount(False))
+    nz = pcbnew.LoadBoard(sys.argv[2])
+    for z in list(nz.Zones()):
+        nz.Remove(z)
+    nz.BuildConnectivity()
+    check(nz.GetConnectivity().GetUnconnectedCount(False) == 0, "unconnected with all pours deleted (tracks only): %d" % nz.GetConnectivity().GetUnconnectedCount(False))
+    # inventory
+    tr = [t for t in new.GetTracks() if t.GetClass() == "PCB_TRACK"]; vi = [t for t in new.GetTracks() if t.GetClass() == "PCB_VIA"]
+    import collections
+    print("tracks", len(tr), dict(collections.Counter(t.GetNetname() for t in tr)), "widths", sorted(set(mm(t.GetWidth()) for t in tr)))
+    print("vias", len(vi), dict(collections.Counter(v.GetNetname() for v in vi)))
+    for z in new.Zones():
+        a = {new.GetLayerName(l): round(z.GetFilledPolysList(l).Area() / 1e12, 1) for l in z.GetLayerSet().Seq()}
+        print("zone %-7s prio %d filled mm2 %s" % (z.GetNetname(), z.GetAssignedPriority(), a))
+    print("ALL OK" if ok else "PROBLEMS")
+    EOF
+    python3 scripts/verify.py work/orig/bms-c1.kicad_pcb project/bms-c1.kicad_pcb
+   -- result
+    Exit code 139
+    vias: {'PACK+ bus': 64, 'BAT+ bus': 65, 'P3 ring': 7, 'P1 ring': 6, 'P1 ring2': 4, 'PACK+ block': 3, 'BAT+ block': 13} total 155
+    saved project/bms-c1.kicad_pcb
+    Found 19 violations
+    Found 0 unconnected items
+    Saved DRC Report to work/drc3.json
+    violations 19 {('isolated_copper', 'warning'): 4, ('footprint_type_mismatch', 'warning'): 8, ('lib_footprint_issues', 'warning'): 5, ('lib_footprint_mismatch', 'warning'): 2}
+    unconnected_items 0 {}
+    isolated_copper | Isolated copper fill | [('Zone [GND] on F.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on B.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In2.Cu, priority 0', 211.19, 50.0)]
+    isolated_copper | Isolated copper fill | [('Zone [GND] on In1.Cu, priority 0', 216.0, 120.5)]
+    01:32:23: Debug: Adding duplicate image handler for 'PNG file'
+    01:32:23: Debug: Adding duplicate image handler for 'JPEG file'
+    01:32:23: Debug: Adding duplicate image handler for 'TIFF file'
+    01:32:23: Debug: Adding duplicate image handler for 'GIF file'
+    01:32:23: Debug: Adding duplicate image handler for 'PNM file'
+    01:32:23: Debug: Adding duplicate image handler for 'PCX file'
+    01:32:23: Debug: Adding duplicate image handler for 'IFF file'
+    01:32:23: Debug: Adding duplicate image handler for 'Windows icon file'
+    01:32:23: Debug: Adding duplicate image handler for 'Windows cursor file'
+    01:32:23: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    01:32:23: Debug: Adding duplicate image handler for 'TGA file'
+    01:32:23: Debug: Adding duplicate image handler for 'XPM file'
+    01:32:23: Debug: Adding duplicate image handler for 'PNG file'
+    01:32:23: Debug: Adding duplicate image handler for 'JPEG file'
+    01:32:23: Debug: Adding duplicate image handler for 'TIFF file'
+    01:32:23: Debug: Adding duplicate image handler for 'GIF file'
+    01:32:23: Debug: Adding duplicate image handler for 'PNM file'
+    01:32:23: Debug: Adding duplicate image handler for 'PCX file'
+    01:32:23: Debug: Adding duplicate image handler for 'IFF file'
+    01:32:23: Debug: Adding duplicate image handler for 'Windows icon file'
+    01:32:23: Debug: Adding duplicate image handler for 'Windows cursor file'
+    01:32:23: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    01:32:23: Debug: Adding duplicate image handler for 'TGA file'
+    01:32:23: Debug: Adding duplicate image handler for 'XPM file'
+    PASS same 15 footprints (15)
+    PASS P1 unmoved and still locked at (130.000, 101.000)
+    PASS every pad keeps its net
+    PASS GND plane outlines unchanged (4 zones)
+    ... (23 more lines; use --full)
+
+== STEP 32: Bash  Check connectivity with pours deleted and after a KiCad-side refill
+    rm -rf work/nozone && mkdir -p work/nozone && cp work/orig/bms-c1.kicad_pro work/nozone/ && python3 - <<'EOF' 2>&1 | grep -v "image handler"
+    import pcbnew
+    b = pcbnew.LoadBoard('project/bms-c1.kicad_pcb')
+    for z in list(b.Zones()):
+        b.Remove(z)
+    pcbnew.SaveBoard('work/nozone/bms-c1.kicad_pcb', b)
+    print("zones left:", len(b.Zones()))
+    EOF
+    echo "--- DRC with every pour and plane deleted (tracks and vias only) ---"; scripts/drc.sh work/nozone/bms-c1.kicad_pcb work/drc_nozone.json
+    echo "--- DRC after letting KiCad refill all zones itself ---"
+    cp project/bms-c1.kicad_pcb work/refill.kicad_pcb && cp work/orig/bms-c1.kicad_pro work/refill.kicad_pro && kicad-cli pcb drc --refill-zones --severity-all --format json -o work/drc_refill.json work/refill.kicad_pcb 2>&1 | tail -3 && python3 -c "
+    import json,collections
+    d=json.load(open('work/drc_refill.json'))
+    print(dict(collections.Counter((v['type'],v['severity']) for v in d['violations'])), 'unconnected', len(d['unconnected_items']))"
+   -- result
+    zones left: 0
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    swig/python detected a memory leak of type 'ZONE *', no destructor found.
+    --- DRC with every pour and plane deleted (tracks and vias only) ---
+    Found 170 violations
+    Found 69 unconnected items
+    Saved DRC Report to work/drc_nozone.json
+    violations 170 {('via_dangling', 'warning'): 155, ('footprint_type_mismatch', 'warning'): 8, ('lib_footprint_issues', 'warning'): 5, ('lib_footprint_mismatch', 'warning'): 2}
+    unconnected_items 69 {('unconnected_items', 'error'): 69}
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 82.9, 61.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 74.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 82.9, 73.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 66.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 84.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 84.3, 80.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 84.3, 68.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 84.3, 82.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 84.3, 62.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 82.9, 79.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 82.9, 89.0)]
+    via_dangling | Via is not connected or connected on only one layer | [('Via [/PACK+] on F.Cu - B.Cu', 84.3, 60.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 56.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 57.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 58.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 57.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 62.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 61.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 64.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 63.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 68.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 67.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 70.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 71.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 74.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 73.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 76.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 77.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 82.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 81.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 81.5, 86.0), ('Via [/PACK+] on F.Cu - B.Cu', 82.9, 85.0)]
+    unconnected_items | Missing connection between items | [('Via [/PACK+] on F.Cu - B.Cu', 82.9, 53.0), ('Via [/PACK+] on F.Cu - B.Cu', 84.3, 54.0)]
+    ... (6 more lines; use --full)
+
+== STEP 33: Bash  Classify what is unconnected once pours are deleted
+    python3 - <<'EOF'
+    import json
+    d=json.load(open('work/drc_nozone.json'))
+    u=d['unconnected_items']
+    padpad=[v for v in u if all(('Pad' in i['description'] or 'PTH pad' in i['description']) for i in v['items'])]
+    anypad=[v for v in u if any(('ad ' in i['description'] and 'Via' not in i['description']) for i in v['items'])]
+    print("unconnected total", len(u), "| pad-to-pad:", len(padpad), "| involving any pad:", len(anypad))
+    for v in anypad[:10]:
+        print([(i['description'], round(i['pos']['x'],2), round(i['pos']['y'],2)) for i in v['items']])
+    EOF
+   -- result
+    unconnected total 69 | pad-to-pad: 0 | involving any pad: 0
+
+== MODEL THINKS
+    Independent checks all pass, including that the tracks alone still join every pad with the pours removed. Next I'll tidy placement near the PACK+ terminal and build the final renders.
+    
+
+== STEP 34: Bash  Test whether the 3D board renderer works headless
+    (timeout 300 kicad-cli pcb render --side top --width 2000 --height 1100 --quality basic --background opaque -o work/render_top_test.png project/bms-c1.kicad_pcb 2>&1 | grep -v "image handler" | tail -5); ls -la work/render_top_test.png 2>/dev/null
+   -- result
+    Rendering: 25 %
+    Rendering: 72 %
+    Rendering: 100 %
+    Rendering time 1.204 s
+    Successfully created 3D render image
+    -rw-r--r-- 1 kicad kicad 69149 Dec 11 01:34 work/render_top_test.png
+
+== STEP 35: Read  /home/workdir/work/render_top_test.png
+    {
+      "file_path": "/home/workdir/work/render_top_test.png"
+    }
+   -- result
+    [image]
+
+== STEP 36: Bash  Tidy via bookkeeping, rebuild and re-run DRC
+    python3 - <<'EOF'
+    s=open('scripts/build.py').read()
+    # report vias actually added, and drop the stitch call that adds nothing
+    s=s.replace('''def add_via(netname, x, y):
+        if any(math.hypot(x - a, y - b) < 1.25 for a, b in placed):
+            return
+    ''','''def add_via(netname, x, y):
+        if any(math.hypot(x - a, y - b) < 1.25 for a, b in placed):
+            return False
+    ''')
+    s=s.replace('''    placed.append((x, y))
+        via_nets.append((v, netname))
+    ''','''    placed.append((x, y))
+        via_nets.append((v, netname))
+        return True
+    ''')
+    s=s.replace('''            if via_ok(x, y, region):
+                    add_via(netname, x, y)
+                    n += 1
+                y += pitch''','''            if via_ok(x, y, region) and add_via(netname, x, y):
+                    n += 1
+                y += pitch''')
+    s=s.replace('''        if via_ok(round(x, 3), round(y, 3), region):
+                add_via(netname, round(x, 3), round(y, 3))
+                n += 1''','''        if via_ok(round(x, 3), round(y, 3), region) and add_via(netname, round(x, 3), round(y, 3)):
+                n += 1''')
+    s=s.replace('''counts["PACK+ block"] = stitch("/PACK+", packp_inner, [81.5, 82.9, 84.3, 85.7, 87.1, 88.5, 89.9], 95.6, 98.6, 1.5)
+    ''','')
+    open('scripts/build.py','w').write(s)
+    EOF
+    python3 scripts/build.py work/orig/bms-c1.kicad_pcb project/bms-c1.kicad_pcb 2>&1 | grep -v "image handler" | tail -3 && cp work/orig/bms-c1.kicad_pro project/bms-c1.kicad_pro && scripts/drc.sh project/bms-c1.kicad_pcb work/drc4.json | head -6
+   -- result
+    vias: {'PACK+ bus': 64, 'BAT+ bus': 65, 'P3 ring': 7, 'P1 ring': 6, 'P1 ring2': 4, 'BAT+ block': 9} total 155
+    saved project/bms-c1.kicad_pcb
+    Found 19 violations
+    Found 0 unconnected items
+    Saved DRC Report to work/drc4.json
+    violations 19 {('isolated_copper', 'warning'): 4, ('footprint_type_mismatch', 'warning'): 8, ('lib_footprint_issues', 'warning'): 5, ('lib_footprint_mismatch', 'warning'): 2}
+    unconnected_items 0 {}
+    isolated_copper | Isolated copper fill | [('Zone [GND] on F.Cu, priority 0', 211.19, 50.0)]
+
+== MODEL THINKS
+    The board is built and passes DRC with no errors or unconnected nets, leaving only the 19 warnings it already had. Now I'm rendering the final PNG, including a front view that shows pads, pours and silkscreen clearly.
+    
+
+== STEP 37: Bash  Generate layer, composite and 3D PNG renders
+    cat > scripts/render.sh <<'EOF'
+    #!/bin/bash
+    # usage: render.sh board.kicad_pcb outdir tmpdir
+    set -e
+    PCB="$1"; OUT="$2"; TMP="$3"
+    rm -rf "$TMP"; mkdir -p "$OUT" "$TMP/col" "$TMP/bw"
+    # one picture per copper layer, in layer colours
+    kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,B.Cu --common-layers Edge.Cuts \
+        --page-size-mode 2 --exclude-drawing-sheet -o "$TMP/col/" "$PCB" >/dev/null
+    for l in F_Cu In1_Cu In2_Cu B_Cu; do
+        rsvg-convert -h 1500 -b white "$TMP/col/bms-c1-$l.svg" -o "$OUT/layer_$l.png"
+    done
+    # black-and-white masks for the composite views
+    kicad-cli pcb export svg --mode-multi --black-and-white --layers F.Cu,B.Cu,F.Mask,F.SilkS,F.CrtYd,Edge.Cuts \
+        --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o "$TMP/bw/" "$PCB" >/dev/null
+    for f in "$TMP"/bw/*.svg; do rsvg-convert -h 3000 "$f" -o "${f%.svg}.png"; done
+    # 3D views
+    kicad-cli pcb render --side top --width 2400 --height 1350 --quality basic --background opaque -o "$OUT/3d_top.png" "$PCB" >/dev/null 2>&1
+    kicad-cli pcb render --side bottom --width 2400 --height 1350 --quality basic --background opaque -o "$OUT/3d_bottom.png" "$PCB" >/dev/null 2>&1
+    python3 "$(dirname "$0")/composite.py" "$TMP/bw" "$OUT"
+    EOF
+    chmod +x scripts/render.sh
+    cat > scripts/composite.py <<'EOF'
+    import sys
+    from PIL import Image, ImageDraw, ImageFont
+    bw, out = sys.argv[1], sys.argv[2]
+    
+    def mask(name):
+        return Image.open(f"{bw}/bms-c1-{name}.png").convert("RGBA").split()[3]
+    
+    edge = mask("Edge_Cuts")
+    W, H = edge.size
+    S = W / 135.1            # px per mm; picture spans x 79.95..215.05, y 49.95..120.05
+    X0, Y0 = 79.95, 49.95
+    
+    def layer(img, name, colour, sub=None):
+        m = mask(name)
+        if sub is not None:
+            from PIL import ImageChops
+            m = ImageChops.subtract(m, sub)
+        img.paste(Image.new("RGB", (W, H), colour), (0, 0), m)
+    
+    def font(size):
+        for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"):
+            try:
+                return ImageFont.truetype(p, size)
+            except OSError:
+                pass
+        return ImageFont.load_default()
+    
+    # front: copper pours pale, exposed pads dark, silkscreen black, courtyards magenta
+    front = Image.new("RGB", (W, H), "white")
+    layer(front, "F_Cu", (242, 170, 160))
+    layer(front, "F_Mask", (170, 40, 30), sub=edge)
+    layer(front, "F_CrtYd", (200, 60, 200), sub=edge)
+    layer(front, "F_SilkS", (0, 0, 0), sub=edge)
+    layer(front, "Edge_Cuts", (90, 90, 90))
+    front.save(f"{out}/front_overview.png")
+    
+    def crop(img, x0, y0, x1, y1):
+        return img.crop((int((x0 - X0) * S), int((y0 - Y0) * S), int((x1 - X0) * S), int((y1 - Y0) * S)))
+    
+    area = crop(front, 79.5, 49.5, 137.5, 120.5)
+    d = ImageDraw.Draw(area)
+    f = font(int(1.9 * S))
+    def label(x, y, text, colour=(20, 60, 160)):
+        px, py = (x - 79.5) * S, (y - 49.5) * S
+        box = d.textbbox((px, py), text, font=f, anchor="mm")
+        d.rectangle((box[0] - 6, box[1] - 4, box[2] + 6, box[3] + 4), fill=(255, 255, 255))
+        d.text((px, py), text, font=f, fill=colour, anchor="mm")
+    label(84.6, 72.4, "PACK+")
+    label(102.7, 72.4, "CHG+")
+    label(121.2, 72.4, "BAT+")
+    label(131.0, 108.6, "BAT+")
+    label(107.4, 97.2, "BAT-")
+    label(86.0, 117.0, "PACK-")
+    label(131.5, 70.0, "GND", (110, 110, 110))
+    area.save(f"{out}/front_power_area.png")
+    
+    # back copper under the power area, mirrored as seen from the back is confusing: keep front view
+    back = Image.new("RGB", (W, H), "white")
+    layer(back, "B_Cu", (150, 180, 230))
+    layer(back, "Edge_Cuts", (90, 90, 90))
+    crop(back, 79.5, 49.5, 137.5, 120.5).save(f"{out}/back_power_area.png")
+    print("composites written", W, H)
+    EOF
+    scripts/render.sh project/bms-c1.kicad_pcb renders work/rtmp 2>&1 | grep -v "image handler"; ls -la renders/
+   -- result
+    Traceback (most recent call last):
+      File "/home/workdir/scripts/composite.py", line 32, in <module>
+        layer(front, "F_CrtYd", (200, 60, 200), sub=edge)
+        ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/home/workdir/scripts/composite.py", line 14, in layer
+        m = mask(name)
+      File "/home/workdir/scripts/composite.py", line 6, in mask
+        return Image.open(f"{bw}/bms-c1-{name}.png").convert("RGBA").split()[3]
+               ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/usr/lib/python3/dist-packages/PIL/Image.py", line 3465, in open
+        fp = builtins.open(filename, "rb")
+    FileNotFoundError: [Errno 2] No such file or directory: 'work/rtmp/bw/bms-c1-F_CrtYd.png'
+    total 596
+    drwxr-xr-x 8 kicad kicad    256 Dec 11 01:36 .
+    drwxr-xr-x 7 kicad kicad    224 Dec 11 01:30 ..
+    -rw-r--r-- 1 kicad kicad  48655 Dec 11 01:36 3d_bottom.png
+    -rw-r--r-- 1 kicad kicad  89416 Dec 11 01:36 3d_top.png
+    -rw-r--r-- 1 kicad kicad 124604 Dec 11 01:36 layer_B_Cu.png
+    -rw-r--r-- 1 kicad kicad 130968 Dec 11 01:36 layer_F_Cu.png
+    -rw-r--r-- 1 kicad kicad 100061 Dec 11 01:36 layer_In1_Cu.png
+    -rw-r--r-- 1 kicad kicad 107605 Dec 11 01:36 layer_In2_Cu.png
+
+== STEP 38: Bash  List exported mask file names
+    ls work/rtmp/bw/ | head -20
+   -- result
+    bms-c1-B_Cu.png
+    bms-c1-B_Cu.svg
+    bms-c1-Edge_Cuts.png
+    bms-c1-Edge_Cuts.svg
+    bms-c1-F_Courtyard.png
+    bms-c1-F_Courtyard.svg
+    bms-c1-F_Cu.png
+    bms-c1-F_Cu.svg
+    bms-c1-F_Mask.png
+    bms-c1-F_Mask.svg
+    bms-c1-F_Silkscreen.png
+    bms-c1-F_Silkscreen.svg
+
+== STEP 39: Bash  Fix layer file names and regenerate renders
+    sed -i 's/"F_CrtYd"/"F_Courtyard"/; s/"F_SilkS"/"F_Silkscreen"/' scripts/composite.py && scripts/render.sh project/bms-c1.kicad_pcb renders work/rtmp 2>&1 | grep -v "image handler"; ls -la renders/
+   -- result
+    composites written 5787 3000
+    total 1464
+    drwxr-xr-x 11 kicad kicad    352 Dec 11 01:37 .
+    drwxr-xr-x  7 kicad kicad    224 Dec 11 01:30 ..
+    -rw-r--r--  1 kicad kicad  48655 Dec 11 01:37 3d_bottom.png
+    -rw-r--r--  1 kicad kicad  89416 Dec 11 01:37 3d_top.png
+    -rw-r--r--  1 kicad kicad 130832 Dec 11 01:37 back_power_area.png
+    -rw-r--r--  1 kicad kicad 393308 Dec 11 01:37 front_overview.png
+    -rw-r--r--  1 kicad kicad 315450 Dec 11 01:37 front_power_area.png
+    -rw-r--r--  1 kicad kicad 124604 Dec 11 01:36 layer_B_Cu.png
+    -rw-r--r--  1 kicad kicad 130968 Dec 11 01:36 layer_F_Cu.png
+    -rw-r--r--  1 kicad kicad 100061 Dec 11 01:36 layer_In1_Cu.png
+    -rw-r--r--  1 kicad kicad 107605 Dec 11 01:36 layer_In2_Cu.png
+
+== STEP 40: Read  /home/workdir/renders/front_power_area.png
+    {
+      "file_path": "/home/workdir/renders/front_power_area.png"
+    }
+   -- result
+    [image]
+
+== STEP 41: Bash  Improve the annotated composite and regenerate renders
+    cat > scripts/composite.py <<'EOF'
+    import sys
+    from PIL import Image, ImageChops, ImageDraw, ImageFont
+    bw, out = sys.argv[1], sys.argv[2]
+    
+    def mask(name):
+        """Opaque where the layer has ink; drill marks (white on black) stay open."""
+        im = Image.open(f"{bw}/bms-c1-{name}.png").convert("RGBA")
+        dark = im.convert("L").point(lambda v: 255 - v)
+        return ImageChops.multiply(im.split()[3], dark)
+    
+    edge = mask("Edge_Cuts")
+    W, H = edge.size
+    S = W / 135.1            # px per mm; the picture spans x 79.95..215.05, y 49.95..120.05
+    X0, Y0 = 79.95, 49.95
+    
+    def layer(img, name, colour, sub=None):
+        m = mask(name)
+        if sub is not None:
+            m = ImageChops.subtract(m, sub)
+        img.paste(Image.new("RGB", (W, H), colour), (0, 0), m)
+    
+    def font(size):
+        for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf"):
+            try:
+                return ImageFont.truetype(p, size)
+            except OSError:
+                pass
+        return ImageFont.load_default()
+    
+    def label(img, x, y, text, mm=1.7, colour=(255, 255, 255), angle=0):
+        f = font(int(mm * S))
+        box = f.getbbox(text)
+        t = Image.new("L", (box[2] + 8, box[3] + 8), 0)
+        ImageDraw.Draw(t).text((4, 4), text, font=f, fill=255)
+        if angle:
+            t = t.rotate(angle, expand=True)
+        px, py = int((x - X0) * S - t.size[0] / 2), int((y - Y0) * S - t.size[1] / 2)
+        img.paste(Image.new("RGB", t.size, colour), (px, py), t)
+    
+    def crop(img, x0, y0, x1, y1):
+        return img.crop((int((x0 - X0) * S), int((y0 - Y0) * S), int((x1 - X0) * S), int((y1 - Y0) * S)))
+    
+    # front: copper pale, exposed pads dark, silkscreen black, courtyards magenta
+    front = Image.new("RGB", (W, H), "white")
+    layer(front, "F_Cu", (242, 170, 160))
+    layer(front, "F_Mask", (170, 40, 30), sub=edge)
+    layer(front, "F_Courtyard", (200, 60, 200), sub=edge)
+    layer(front, "F_Silkscreen", (0, 0, 0), sub=edge)
+    layer(front, "Edge_Cuts", (90, 90, 90))
+    front.save(f"{out}/front_overview.png")
+    
+    # the same, with the nets named
+    ann = front.copy()
+    blue = (20, 50, 150)
+    label(ann, 130.0, 101.0, "BAT+")
+    label(ann, 105.0, 101.0, "BAT-")
+    label(ann, 86.0, 101.0, "PACK+")
+    label(ann, 86.0, 114.3, "PACK-")
+    label(ann, 102.75, 54.4, "CHG+", mm=1.3)
+    label(ann, 82.3, 72.4, "PACK+ bus", colour=blue, angle=90)
+    label(ann, 102.75, 72.4, "CHG+", colour=blue, angle=90)
+    label(ann, 123.6, 72.4, "BAT+ bus", colour=blue, angle=90)
+    label(ann, 131.5, 72.4, "GND plane", colour=(120, 120, 120), angle=90)
+    crop(ann, 79.5, 49.5, 137.5, 120.5).save(f"{out}/front_power_area.png")
+    
+    back = Image.new("RGB", (W, H), "white")
+    layer(back, "B_Cu", (150, 180, 230))
+    layer(back, "Edge_Cuts", (90, 90, 90))
+    label(back, 84.6, 72.4, "PACK+", colour=blue, angle=90)
+    label(back, 102.75, 72.4, "CHG+", colour=blue, angle=90)
+    label(back, 121.0, 72.4, "BAT+", colour=blue, angle=90)
+    label(back, 105.0, 111.5, "GND plane", colour=(90, 90, 90))
+    crop(back, 79.5, 49.5, 137.5, 120.5).save(f"{out}/back_power_area.png")
+    print("composites written", W, H)
+    EOF
+    scripts/render.sh project/bms-c1.kicad_pcb renders work/rtmp 2>&1 | grep -v "image handler"
+
+== STEP 42: Read  /home/workdir/renders/front_power_area.png
+    {
+      "file_path": "/home/workdir/renders/front_power_area.png"
+    }
+   -- result
+    composites written 5787 3000
+   -- result
+    [image]
+
+== MODEL THINKS
+    The front view looks good, but a few stitching vias sit under silkscreen near "P3" and C39. I'm adding a silkscreen keep-out for the vias, rebuilding, and then running the final checks.
+    
+
+== STEP 43: Bash  Keep vias off silkscreen, rebuild and re-run DRC
+    python3 - <<'EOF'
+    s=open('scripts/build.py').read()
+    old='''def via_ok(x, y, region):
+        p = P(x, y)
+    '''
+    new='''# ... and front silkscreen (reference designators and outlines), so no via hole clips the legend
+    silk_boxes = []
+    for fp in board.GetFootprints():
+        items = [g for g in fp.GraphicalItems() if g.GetLayer() == pcbnew.F_SilkS]
+        if fp.Reference().IsVisible() and fp.Reference().GetLayer() == pcbnew.F_SilkS:
+            items.append(fp.Reference())
+        for it in items:
+            bb = it.GetBoundingBox()
+            bb.Inflate(MM(VIA_D / 2 + 0.15))
+            silk_boxes.append(bb)
+    
+    
+    def via_ok(x, y, region):
+        p = P(x, y)
+        if any(bb.Contains(p) for bb in silk_boxes):
+            return False
+    '''
+    assert old in s; s=s.replace(old,new)
+    old2='''counts["P3 ring"] = ring("/PACK+", packp_inner, P3, 5.95, 15)
+    counts["P1 ring"] = ring("/BAT+", batp_inner, P1, 5.95, 15)
+    counts["P1 ring2"] = ring("/BAT+", batp_inner, P1, 7.45, 12)'''
+    new2='''counts["P3 ring"] = ring("/PACK+", packp_inner, P3, 5.95, 7.5)
+    counts["P1 ring"] = ring("/BAT+", batp_inner, P1, 5.95, 7.5)
+    counts["P1 ring2"] = ring("/BAT+", batp_inner, P1, 7.45, 6)'''
+    assert old2 in s; s=s.replace(old2,new2)
+    open('scripts/build.py','w').write(s)
+    EOF
+    python3 scripts/build.py work/orig/bms-c1.kicad_pcb project/bms-c1.kicad_pcb 2>&1 | grep -v "image handler" | tail -3 && cp work/orig/bms-c1.kicad_pro project/bms-c1.kicad_pro && scripts/drc.sh project/bms-c1.kicad_pcb work/drc5.json | head -6
+   -- result
+    vias: {'PACK+ bus': 64, 'BAT+ bus': 65, 'P3 ring': 5, 'P1 ring': 7, 'P1 ring2': 4, 'BAT+ block': 5} total 150
+    saved project/bms-c1.kicad_pcb
+    Found 19 violations
+    Found 0 unconnected items
+    Saved DRC Report to work/drc5.json
+    violations 19 {('isolated_copper', 'warning'): 4, ('footprint_type_mismatch', 'warning'): 8, ('lib_footprint_issues', 'warning'): 5, ('lib_footprint_mismatch', 'warning'): 2}
+    unconnected_items 0 {}
+    isolated_copper | Isolated copper fill | [('Zone [GND] on F.Cu, priority 0', 211.19, 50.0)]
+
+== STEP 44: Bash  Run the full final verification suite
+    python3 - <<'EOF'
+    s=open('scripts/verify.py').read()
+    a=s.index('nz = pcbnew.LoadBoard'); b=s.index('# inventory')
+    s=s[:a]+s[b:]
+    open('scripts/verify.py','w').write(s)
+    EOF
+    python3 scripts/verify.py work/orig/bms-c1.kicad_pcb project/bms-c1.kicad_pcb 2>&1 | grep -v "image handler"
+    echo "=== tracks-only check (all pours and planes deleted) ==="
+    rm -rf work/nozone && mkdir -p work/nozone && cp work/orig/bms-c1.kicad_pro work/nozone/ && python3 - <<'EOF' 2>&1 | grep -v "image handler\|memory leak"
+    import pcbnew
+    b = pcbnew.LoadBoard('project/bms-c1.kicad_pcb')
+    for z in list(b.Zones()):
+        b.Remove(z)
+    pcbnew.SaveBoard('work/nozone/bms-c1.kicad_pcb', b)
+    EOF
+    kicad-cli pcb drc --severity-all --format json -o work/drc_nozone.json work/nozone/bms-c1.kicad_pcb >/dev/null 2>&1; python3 - <<'EOF'
+    import json
+    u=json.load(open('work/drc_nozone.json'))['unconnected_items']
+    pads=[v for v in u if any('Via' not in i['description'] for i in v['items'])]
+    print("unconnected items involving a pad:", len(pads), "(of", len(u), "- the rest are stitching vias that only the pours tie in)")
+    EOF
+    echo "=== KiCad-side refill + schematic parity, compared with the untouched board ==="
+    cp project/bms-c1.kicad_pcb work/refill.kicad_pcb && kicad-cli pcb drc --refill-zones --severity-all --format json -o work/drc_refill.json work/refill.kicad_pcb >/dev/null 2>&1
+    kicad-cli pcb drc --schematic-parity --severity-all --format json -o work/drc_final_parity.json project/bms-c1.kicad_pcb >/dev/null 2>&1
+    python3 - <<'EOF'
+    import json, collections
+    def summ(f):
+        d=json.load(open(f))
+        return {k: dict(sorted(collections.Counter(v['type']+'/'+v['severity'] for v in d.get(k,[])).items())) for k in ('violations','unconnected_items','schematic_parity')}
+    base=summ('work/drc_base.json'); fin=summ('work/drc_final_parity.json'); ref=summ('work/drc_refill.json')
+    print("untouched board :", base)
+    print("finished board  :", fin)
+    print("after refill    :", {k:ref[k] for k in ('violations','unconnected_items')})
+    print("violations identical to untouched board:", base['violations']==fin['violations']==ref['violations'], "| parity identical:", base['schematic_parity']==fin['schematic_parity'])
+    EOF
+   -- result
+    PASS same 15 footprints (15)
+    PASS P1 unmoved and still locked at (130.000, 101.000)
+    PASS every pad keeps its net
+    PASS GND plane outlines unchanged (4 zones)
+       C39  at (117.300, 101.000) rot 180.0  inside  courtyard-to-edge 13.61 mm
+       P1   at (130.000, 101.000) rot   0.0  inside  courtyard-to-edge 13.77 mm
+       P2   at (105.000, 101.000) rot   0.0  inside  courtyard-to-edge 13.77 mm
+       P3   at ( 86.000, 101.000) rot   0.0  inside  courtyard-to-edge 0.77 mm
+       P4   at ( 86.000, 114.300) rot   0.0  inside  courtyard-to-edge 0.47 mm
+       P5   at (102.750,  54.400) rot   0.0  inside  courtyard-to-edge 1.21 mm
+       Q2   at (113.500,  56.200) rot 180.0  inside  courtyard-to-edge 0.91 mm
+       Q3   at (113.500,  67.000) rot 180.0  inside  courtyard-to-edge 11.71 mm
+       Q4   at (113.500,  77.800) rot 180.0  inside  courtyard-to-edge 22.50 mm
+       Q5   at (113.500,  88.600) rot 180.0  inside  courtyard-to-edge 26.11 mm
+       Q6   at ( 92.000,  56.200) rot   0.0  inside  courtyard-to-edge 0.91 mm
+       Q7   at ( 92.000,  67.000) rot   0.0  inside  courtyard-to-edge 5.11 mm
+       Q8   at ( 92.000,  77.800) rot   0.0  inside  courtyard-to-edge 5.11 mm
+       Q9   at ( 92.000,  88.600) rot   0.0  inside  courtyard-to-edge 5.11 mm
+       R45  at ( 99.600, 114.300) rot 180.0  inside  courtyard-to-edge 1.21 mm
+    PASS all courtyards inside the board outline
+    PASS unconnected with pours: 0
+    tracks 34 {'/PACK+': 9, '/CHG+': 12, '/BAT-': 2, '/PACK-': 1, '/BAT+': 10} widths [2.0, 2.5, 3.0]
+    vias 150 {'/PACK+': 69, '/BAT+': 81}
+    zone GND     prio 0 filled mm2 {'F.Cu': 5288.5}
+    zone /BAT-   prio 1 filled mm2 {'F.Cu': 245.0}
+    zone /PACK-  prio 1 filled mm2 {'F.Cu': 177.2}
+    zone /PACK+  prio 1 filled mm2 {'F.Cu': 480.7}
+    zone /BAT+   prio 1 filled mm2 {'F.Cu': 611.3}
+    zone /CHG+   prio 1 filled mm2 {'F.Cu': 1117.9, 'B.Cu': 1117.9, 'In1.Cu': 1117.9, 'In2.Cu': 1117.9}
+    zone GND     prio 0 filled mm2 {'B.Cu': 3802.5}
+    zone /PACK+  prio 1 filled mm2 {'B.Cu': 460.6, 'In1.Cu': 460.6, 'In2.Cu': 460.6}
+    zone /BAT+   prio 1 filled mm2 {'B.Cu': 546.6, 'In1.Cu': 546.6, 'In2.Cu': 546.6}
+    zone GND     prio 0 filled mm2 {'In1.Cu': 6791.1}
+    zone GND     prio 0 filled mm2 {'In2.Cu': 6679.0}
+    ALL OK
+    === tracks-only check (all pours and planes deleted) ===
+    unconnected items involving a pad: 0 (of 66 - the rest are stitching vias that only the pours tie in)
+    === KiCad-side refill + schematic parity, compared with the untouched board ===
+    untouched board : {'violations': {'footprint_type_mismatch/warning': 8, 'isolated_copper/warning': 4, 'lib_footprint_issues/warning': 5, 'lib_footprint_mismatch/warning': 2}, 'unconnected_items': {'unconnected_items/error': 20}, 'schematic_parity': {'missing_footprint/warning': 194, 'net_conflict/warning': 10}}
+    finished board  : {'violations': {'footprint_type_mismatch/warning': 8, 'isolated_copper/warning': 4, 'lib_footprint_issues/warning': 5, 'lib_footprint_mismatch/warning': 2}, 'unconnected_items': {}, 'schematic_parity': {'missing_footprint/warning': 194, 'net_conflict/warning': 10}}
+    ... (2 more lines; use --full)
+
+== MODEL SAYS
+    All final checks pass: 20 missing connections down to 0, no DRC errors, and the warning list is identical to the untouched board's. Regenerating the renders from the final board and cleaning up.
+
+== STEP 45: Bash  Regenerate renders, clean up tool side-effects, diff project files
+    scripts/render.sh project/bms-c1.kicad_pcb renders work/rtmp 2>&1 | grep -v "image handler"; rm -f project/bms-c1.kicad_prl; cp work/orig/bms-c1.kicad_pro project/bms-c1.kicad_pro; echo "--- project files vs original ---"; for f in work/orig/*; do n=$(basename $f); [ "$n" = "bms-c1.kicad_prl" ] && continue; cmp -s "$f" "project/$n" && echo "unchanged  $n" || echo "CHANGED    $n"; done; ls project/ | wc -l; ls -la renders/; python3 -c "
+    from PIL import Image
+    im=Image.open('renders/front_overview.png'); im.resize((im.size[0]//3, im.size[1]//3)).save('work/front_small.png')"
+
+== STEP 46: Read  /home/workdir/work/front_small.png
+    {
+      "file_path": "/home/workdir/work/front_small.png"
+    }
+
+== STEP 47: Read  /home/workdir/renders/3d_top.png
+    {
+      "file_path": "/home/workdir/renders/3d_top.png"
+    }
+   -- result
+    composites written 5787 3000
+    --- project files vs original ---
+    CHANGED    bms-c1.kicad_pcb
+    unchanged  bms-c1.kicad_pro
+    unchanged  bms-c1.kicad_sch
+    unchanged  bq76952.kicad_sch
+    unchanged  esp32-c3.kicad_sch
+    unchanged  fp-lib-table
+    unchanged  libre_solar.kicad_wks
+    unchanged  power-part.kicad_sch
+    unchanged  power_supply.kicad_sch
+    unchanged  sym-lib-table
+    10
+    total 1736
+    drwxr-xr-x 11 kicad kicad    352 Dec 11 01:42 .
+    drwxr-xr-x  7 kicad kicad    224 Dec 11 01:30 ..
+    -rw-r--r--  1 kicad kicad  48411 Dec 11 01:42 3d_bottom.png
+    -rw-r--r--  1 kicad kicad  89111 Dec 11 01:42 3d_top.png
+    -rw-r--r--  1 kicad kicad 200876 Dec 11 01:42 back_power_area.png
+    -rw-r--r--  1 kicad kicad 447083 Dec 11 01:42 front_overview.png
+    -rw-r--r--  1 kicad kicad 380140 Dec 11 01:42 front_power_area.png
+    -rw-r--r--  1 kicad kicad 123604 Dec 11 01:42 layer_B_Cu.png
+    -rw-r--r--  1 kicad kicad 129990 Dec 11 01:42 layer_F_Cu.png
+    -rw-r--r--  1 kicad kicad  99127 Dec 11 01:42 layer_In1_Cu.png
+    -rw-r--r--  1 kicad kicad 106626 Dec 11 01:42 layer_In2_Cu.png
+   -- result
+    [image]
+   -- result
+    [image]
+
+== MODEL SAYS
+    All 14 parts are placed and every connection is routed: the board went from 20 missing connections to 0, with no DRC errors. The 19 DRC warnings that remain are the same 19 the untouched board already had (footprint-library notices and "isolated" ground-plane fills, since nothing here connects to GND).
+    
+    **Layout** (all in the left-hand area the ground planes leave open)
+    - **MOSFETs:** two facing columns of four. Q6–Q9 (PACK+ side) are on the left with sources toward the board edge; Q2–Q5 (BAT+ side) are on the right with sources toward P1. All eight drains face the middle.
+    - **P5** (CHG+ wire pad) sits at the top edge between the two columns.
+    - **Terminal row** at P1's height: P3 (PACK+) at the left, P2 (BAT−) in the middle, then C39 directly between P2 and P1 (BAT+).
+    - **Bottom-left:** P4 (PACK−) with the shunt R45 beside it, its BAT− pad directly under P2.
+    
+    **Routing**
+    - **Tracks:** 34 wide tracks (2–3 mm) on the front join every pad on their own; with every pour deleted, no pad is left unconnected.
+    - **Pours:** because these nets carry the pack current, each also has a solid copper pour. BAT+, PACK+ and CHG+ are poured on all four layers; BAT− and PACK− on the front only.
+    - **Vias:** 150 stitching vias tie the BAT+ and PACK+ source buses to the pours on the other layers.
+    - **Ground planes:** refilled around the new copper; their outlines are unchanged.
+    
+    Things you may want to know:
+    - The BAT+/PACK+/CHG+ pours take priority over the inner-layer ground planes under the MOSFET area, so GND is displaced there. If you would rather keep the inner planes intact, the power pours can be limited to the front and back layers.
+    - P1 is untouched and still locked. The MOSFET gate pins and the shunt's two sense pins have no net on this board, so they are left unconnected.
+    - The 3D views show the bare board; component models aren't installed here.
+    - P4's pad is 0.7 mm from the board edge and the P3–P4 pitch is 13.3 mm — worth a look against your cable lugs.
+    
+    Only `project/bms-c1.kicad_pcb` changed in the project. `scripts/build.py` regenerates it from the original board, which is backed up in `work/orig/`.
+    
+    Files are in `/home/workdir/renders/`:
+    - front_power_area.png — annotated close-up of the power stage (best one to open first)
+    - front_overview.png — whole board, front copper, pads, silkscreen and courtyards
+    - back_power_area.png — back copper under the power stage
+    - layer_F_Cu.png
+    - layer_In1_Cu.png
+    - layer_In2_Cu.png
+    - layer_B_Cu.png
+    - 3d_top.png
+    - 3d_bottom.png
+
+== FINISHED: success, 57 turns, 28.7 minutes

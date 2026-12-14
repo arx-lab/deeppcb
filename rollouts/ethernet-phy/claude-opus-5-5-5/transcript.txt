@@ -1,0 +1,2836 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `ESP32-PoE_Rev_M2.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 16 parts.
+    
+    One part, LAN_CON1, is placed and locked: leave it where it is. The other 15 parts stand in rows below the board outline:
+    
+    C2, C11, C13, C15, C16, L1, R10, R11, R12, R13, R26, TVS1, TVS2, TVS3, U4
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-opus-5-5, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== MODEL SAYS
+    I'll start by exploring the project.
+
+== STEP 1: Bash  List project files and check tools
+    ls -la && ls -la project/ && cat ~/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md 2>/dev/null; which kicad-cli python3 rsvg-convert; kicad-cli --version; python3 -c "import pcbnew; print(pcbnew.Version())"
+   -- result
+    total 8
+    drwxr-xr-x 3 kicad kicad   96 Dec 10 09:29 .
+    drwxr-xr-x 1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x 5 kicad kicad  160 Dec 10 09:29 project
+    total 912
+    drwxr-xr-x 5 kicad kicad    160 Dec 10 09:29 .
+    drwxr-xr-x 3 kicad kicad     96 Dec 10 09:29 ..
+    -rw-r--r-- 1 kicad kicad 255823 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_pcb
+    -rw-r--r-- 1 kicad kicad  15282 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_pro
+    -rw-r--r-- 1 kicad kicad 656101 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_sch
+    /usr/bin/kicad-cli
+    /usr/bin/python3
+    /usr/bin/rsvg-convert
+    10.0.8
+    10.0.8
+
+== STEP 2: Bash  Inspect PCB header, footprints, zones, nets
+    cd /home/workdir/project && head -c 6000 ESP32-PoE_Rev_M2.kicad_pcb; echo; grep -n "^\s*(footprint" ESP32-PoE_Rev_M2.kicad_pcb; grep -c "(segment" ESP32-PoE_Rev_M2.kicad_pcb; grep -n "(zone" ESP32-PoE_Rev_M2.kicad_pcb | head; grep -n "(net " ESP32-PoE_Rev_M2.kicad_pcb | head -80
+   -- result
+    (kicad_pcb
+    	(version 20260206)
+    	(generator "pcbnew")
+    	(generator_version "10.0")
+    	(general
+    		(thickness 1.6)
+    		(legacy_teardrops yes)
+    	)
+    	(paper "A4" portrait)
+    	(title_block
+    		(title "ESP32-PoE")
+    		(date "2026-06-24")
+    		(rev "M2")
+    		(company "OLIMEX Ltd.")
+    		(comment 1 "https://www.olimex.com")
+    	)
+    	(layers
+    		(0 "F.Cu" mixed)
+    		(4 "In1.Cu" power)
+    		(6 "In2.Cu" power)
+    		(2 "B.Cu" mixed)
+    		(9 "F.Adhes" user "F.Adhesive")
+    		(11 "B.Adhes" user "B.Adhesive")
+    		(13 "F.Paste" user)
+    		(15 "B.Paste" user)
+    		(5 "F.SilkS" user "F.Silkscreen")
+    		(7 "B.SilkS" user "B.Silkscreen")
+    		(1 "F.Mask" user)
+    		(3 "B.Mask" user)
+    		(17 "Dwgs.User" user "User.Drawings")
+    		(19 "Cmts.User" user "User.Comments")
+    		(21 "Eco1.User" user "User.Eco1")
+    		(23 "Eco2.User" user "User.Eco2")
+    		(25 "Edge.Cuts" user)
+    		(27 "Margin" user)
+    		(31 "F.CrtYd" user "F.Courtyard")
+    		(29 "B.CrtYd" user "B.Courtyard")
+    		(35 "F.Fab" user)
+    		(33 "B.Fab" user)
+    	)
+    ... (357 more lines; use --full)
+
+== MODEL SAYS
+    The pads already carry nets. Let me dump the full picture with the pcbnew Python API.
+
+== STEP 3: Bash  Dump footprints, pads, zones, nets via pcbnew
+    cat > /tmp/dump.py <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard("ESP32-PoE_Rev_M2.kicad_pcb")
+    print("Bbox edge:", b.GetBoardEdgesBoundingBox().GetX()/1e6, b.GetBoardEdgesBoundingBox().GetY()/1e6, b.GetBoardEdgesBoundingBox().GetWidth()/1e6, b.GetBoardEdgesBoundingBox().GetHeight()/1e6)
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        bb = fp.GetBoundingBox(False)
+        print(f"{fp.GetReference():8s} {fp.GetFPID().GetLibItemName()} at ({p.x/1e6:.3f},{p.y/1e6:.3f}) rot {fp.GetOrientationDegrees()} layer {fp.GetLayerName()} locked {fp.IsLocked()} val {fp.GetValue()} bbox {bb.GetWidth()/1e6:.2f}x{bb.GetHeight()/1e6:.2f}")
+        for pad in fp.Pads():
+            pp = pad.GetPosition()
+            print(f"     pad {pad.GetNumber():4s} ({pp.x/1e6:.3f},{pp.y/1e6:.3f}) size {pad.GetSize(pcbnew.F_Cu).x/1e6:.3f}x{pad.GetSize(pcbnew.F_Cu).y/1e6:.3f} shape {pad.GetShape(pcbnew.F_Cu)} attr {pad.GetAttribute()} drill {pad.GetDrillSize().x/1e6:.2f} net {pad.GetNetname()} layers {[pcbnew.LayerName(l) for l in pad.GetLayerSet().CuStack()]}")
+    print("Zones:")
+    for z in b.Zones():
+        bb = z.GetBoundingBox()
+        print(" ", z.GetNetname(), [pcbnew.LayerName(l) for l in z.GetLayerSet().Seq()], bb.GetX()/1e6, bb.GetY()/1e6, bb.GetWidth()/1e6, bb.GetHeight()/1e6, "prio", z.GetAssignedPriority(), "filled", z.IsFilled(), "keepout", z.GetIsRuleArea(), "minw", z.GetMinThickness()/1e6, "clr", z.GetLocalClearance(), "pts", z.Outline().COutline(0).PointCount())
+    print("Drawings:")
+    for d in b.GetDrawings():
+        print(" ", d.GetClass(), d.GetLayerName(), d.GetBoundingBox().GetX()/1e6, d.GetBoundingBox().GetY()/1e6, d.GetBoundingBox().GetWidth()/1e6, d.GetBoundingBox().GetHeight()/1e6)
+    print("Nets:")
+    for n, ni in b.GetNetsByName().items():
+        print(" ", ni.GetNetCode(), n, ni.GetNetClassName())
+    ds = b.GetDesignSettings()
+    print("min track", ds.m_TrackMinWidth/1e6, "min clr", ds.m_MinClearance/1e6, "via min", ds.m_ViasMinSize/1e6, "via drill min", ds.m_MinThroughDrill/1e6, "hole clr", ds.m_HoleClearance/1e6, "copper edge clr", ds.m_CopperEdgeClearance/1e6, "hole2hole", ds.m_HoleToHoleMin/1e6)
+    EOF
+    python3 /tmp/dump.py
+   -- result
+    Bbox edge: 90.023 90.023 28.254 80.254
+    C15      C_0402_5MIL_DWS at (104.163,182.552) rot 0.0 layer F.Cu locked False val 100nF/10V/20%/X5R/C04020 bbox 1.52x1.12
+         pad 1    (103.655,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-RCT) layers ['F.Cu']
+         pad 2    (104.671,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net GND layers ['F.Cu']
+    C16      C_0402_5MIL_DWS at (107.179,182.552) rot 0.0 layer F.Cu locked False val 100nF/10V/20%/X5R/C04020 bbox 1.52x1.12
+         pad 1    (106.671,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-RCT) layers ['F.Cu']
+         pad 2    (107.687,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net GND layers ['F.Cu']
+    L1       L_0805_5MIL_DWS at (111.215,182.912) rot 0.0 layer F.Cu locked False val FB0805/600R/2A bbox 3.56x2.03
+         pad 1    (110.199,182.912) size 1.524x1.270 shape 1 attr 1 drill 0.00 net +3.3VLAN layers ['F.Cu']
+         pad 2    (112.231,182.912) size 1.524x1.270 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-RCT) layers ['F.Cu']
+    R13      R_0402_5MIL_DWS at (124.299,182.552) rot 0.0 layer F.Cu locked False val 49.9R/1%/R0402 bbox 1.52x1.12
+         pad 1    (123.791,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-RCT) layers ['F.Cu']
+         pad 2    (124.807,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net /TD+ layers ['F.Cu']
+    LAN_CON1 RJP-003TC1(LPJ4112CNL) at (108.331,164.846) rot 0.0 layer F.Cu locked True val RJP-003TC1(LPJ4112CNL) bbox 17.20x22.25
+         pad      (102.616,164.996) size 3.300x3.300 shape 0 attr 3 drill 3.30 net  layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad      (114.046,164.996) size 3.300x3.300 shape 0 attr 3 drill 3.30 net  layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 0    (100.531,161.946) size 1.600x3.000 shape 2 attr 0 drill 0.60 net Net-(LAN_CON1-Shield) layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 0    (116.131,161.946) size 1.600x3.000 shape 2 attr 0 drill 0.60 net Net-(LAN_CON1-Shield) layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 1    (102.616,155.806) size 1.524x1.524 shape 0 attr 0 drill 1.00 net /TD+ layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 2    (103.886,158.346) size 1.524x1.524 shape 0 attr 0 drill 1.00 net /TD- layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 3    (105.156,155.806) size 1.524x1.524 shape 0 attr 0 drill 1.00 net /RD+ layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 4    (106.426,158.346) size 1.524x1.524 shape 0 attr 0 drill 1.00 net Net-(LAN_CON1-RCT) layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 5    (107.696,155.806) size 1.524x1.524 shape 0 attr 0 drill 1.00 net Net-(LAN_CON1-RCT) layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 6    (108.966,158.346) size 1.524x1.524 shape 0 attr 0 drill 1.00 net /RD- layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 7    (110.236,155.806) size 1.524x1.524 shape 0 attr 0 drill 1.00 net GND layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 8    (111.506,158.346) size 1.524x1.524 shape 0 attr 0 drill 1.00 net GND layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 9    (112.776,155.806) size 1.524x1.524 shape 0 attr 0 drill 1.00 net  layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+         pad 10   (114.046,158.346) size 1.524x1.524 shape 0 attr 0 drill 1.00 net  layers ['F.Cu', 'In1.Cu', 'In2.Cu', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu', 'B.Cu']
+    C2       C_1206_5MIL_DWS_ISO at (92.309,183.166) rot 0.0 layer F.Cu locked False val 1nF/2000V/10%/X7R/C1206 bbox 4.57x2.54
+         pad 1    (90.531,183.166) size 1.016x1.778 shape 1 attr 1 drill 0.00 net GND layers ['F.Cu']
+         pad 2    (94.087,183.166) size 1.016x1.778 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-Shield) layers ['F.Cu']
+    R10      R_0402_5MIL_DWS at (115.251,182.552) rot 0.0 layer F.Cu locked False val 49.9R/1%/R0402 bbox 1.52x1.12
+         pad 1    (114.743,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-RCT) layers ['F.Cu']
+         pad 2    (115.759,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net /RD- layers ['F.Cu']
+    C11      C_0402_5MIL_DWS at (96.853,182.552) rot 0.0 layer F.Cu locked False val 100nF/10V/20%/X5R/C04020 bbox 1.52x1.12
+         pad 1    (96.345,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-RCT) layers ['F.Cu']
+         pad 2    (97.361,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net GND layers ['F.Cu']
+    R12      R_0402_5MIL_DWS at (121.283,182.552) rot 0.0 layer F.Cu locked False val 49.9R/1%/R0402 bbox 1.52x1.12
+         pad 1    (120.775,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net Net-(LAN_CON1-RCT) layers ['F.Cu']
+         pad 2    (121.791,182.552) size 0.500x0.550 shape 1 attr 1 drill 0.00 net /TD- layers ['F.Cu']
+    ... (107 more lines; use --full)
+
+== MODEL SAYS
+    The board is 28×80 mm; LAN_CON1 sits at the bottom. Before trusting the pad nets, I'll cross-check them against a netlist exported from the schematic.
+
+== STEP 4: Bash  Export schematic netlist, list nets touching board parts
+    mkdir -p /tmp/work && kicad-cli sch export netlist --format kicadsexpr -o /tmp/work/net.net ESP32-PoE_Rev_M2.kicad_sch 2>&1 | tail -3 && python3 - <<'EOF'
+    import re
+    txt=open('/tmp/work/net.net').read()
+    refs={"C2","C11","C13","C15","C16","L1","R10","R11","R12","R13","R26","TVS1","TVS2","TVS3","U4","LAN_CON1"}
+    # parse nets
+    nets=re.findall(r'\(net \(code "?(\d+)"?\) \(name "([^"]*)"\)(.*?)\)\s*\)\s*(?=\(net |\)\s*\)\s*$)', txt, re.S)
+    import sys
+    # simpler: split on '(net (code'
+    parts=txt.split('(net (code')[1:]
+    for p in parts:
+        name=re.search(r'\(name "([^"]*)"\)',p).group(1)
+        nodes=re.findall(r'\(node \(ref "([^"]+)"\) \(pin "([^"]+)"\)(?: \(pinfunction "([^"]*)"\))?',p)
+        here=[(r,pn,f) for r,pn,f in nodes if r in refs]
+        if here:
+            others=[r for r,pn,f in nodes if r not in refs]
+            print(name, "| here:", [(r+"."+pn+("("+f+")" if f else "")) for r,pn,f in here], "| others:", len(others), others[:8])
+    EOF
+   -- result
+    09:30:11: Font 'Liberation Serif' not found; substituting 'Nimbus Roman Bold'.
+    09:30:11: Font 'Liberation Serif' not found; substituting 'Nimbus Roman Bold'.
+    09:30:11: Font 'Liberation Serif' not found; substituting 'Nimbus Roman Regular'.
+
+== STEP 5: Bash  Inspect netlist format
+    cd /tmp/work && ls -la; grep -n "(net " net.net | head -5; sed -n "$(grep -n '(nets' net.net | cut -d: -f1),+30p" net.net
+   -- result
+    total 248
+    drwxr-xr-x 2 kicad kicad   4096 Dec 10 09:30 .
+    drwxrwxrwt 1 root  root    4096 Dec 10 09:30 ..
+    -rw-r--r-- 1 kicad kicad 240367 Dec 10 09:30 net.net
+    	(nets
+    		(net
+    			(code "1")
+    			(name "+3.3V")
+    			(class "Default")
+    			(node
+    				(ref "C10")
+    				(pin "1")
+    				(pintype "passive")
+    			)
+    			(node
+    				(ref "C22")
+    				(pin "1")
+    				(pintype "passive")
+    			)
+    			(node
+    				(ref "C29")
+    				(pin "2")
+    				(pintype "passive")
+    			)
+    			(node
+    				(ref "EXT1")
+    				(pin "2")
+    				(pintype "passive")
+    			)
+    			(node
+    				(ref "FET3")
+    				(pin "2")
+    				(pintype "passive")
+    			)
+    			(node
+    Shell cwd was reset to /home/workdir
+
+== STEP 6: Bash  List schematic nets touching board parts
+    cd /tmp/work && python3 - <<'EOF'
+    import re
+    txt=open('/tmp/work/net.net').read()
+    refs={"C2","C11","C13","C15","C16","L1","R10","R11","R12","R13","R26","TVS1","TVS2","TVS3","U4","LAN_CON1"}
+    nets_sec=txt[txt.index('(nets'):]
+    blocks=re.split(r'\n\t\t\(net\n',nets_sec)[1:]
+    for blk in blocks:
+        name=re.search(r'\(name "([^"]*)"\)',blk).group(1)
+        nodes=re.findall(r'\(node\s+\(ref "([^"]+)"\)\s+\(pin "([^"]+)"\)(?:\s+\(pinfunction "([^"]*)"\))?',blk)
+        here=[(r,pn,f) for r,pn,f in nodes if r in refs]
+        if here:
+            others=[r+"."+pn for r,pn,f in nodes if r not in refs]
+            print(name, "| here:", [(r+"."+pn+("("+f+")" if f else "")) for r,pn,f in here], "| others:", len(others), others[:10])
+    EOF
+   -- result
+    +3.3VLAN | here: ['L1.1(1_1)', 'U4.12(VDDIO_12)'] | others: 11 ['C14.1', 'C28.2', 'C9.1', 'FET3.3', 'R25.2', 'RM1.3.1', 'RM2.1.1', 'RM2.2.1', 'RM2.3.1', 'RM2.4.1']
+    /GPIO17\\EMAC_CLK_OUT_180 | here: ['U4.5(XTAL1/CLKIN_5)'] | others: 2 ['U6.28', 'U8.4']
+    /GPIO18\\MDIO(RMII) | here: ['U4.16(MDIO_16)'] | others: 2 ['RM2.4.2', 'U6.30']
+    /GPIO19\\EMAC_TXD0(RMII) | here: ['U4.22(TXD0_22)'] | others: 1 ['U6.31']
+    /GPIO21\\EMAC_TX_EN(RMII) | here: ['U4.21(TXEN_21)'] | others: 1 ['U6.33']
+    /GPIO22\\EMAC_TXD1(RMII) | here: ['U4.23(TXD1_23)'] | others: 1 ['U6.36']
+    /GPIO23\\MDC(RMII) | here: ['U4.17(MDC_17)'] | others: 1 ['U6.37']
+    /GPIO25\\EMAC_RXD0(RMII) | here: ['U4.11(RXD0/MODE0_11)'] | others: 2 ['RM2.2.2', 'U6.10']
+    /GPIO26\\EMAC_RXD1(RMII) | here: ['U4.10(RXD1/MODE1_10)'] | others: 2 ['RM2.1.2', 'U6.11']
+    /GPIO27\\EMAC_RX_CRS_DV | here: ['U4.15(COL/CRS_DV/MODE2_15)'] | others: 2 ['RM2.3.2', 'U6.12']
+    /RD+ | here: ['LAN_CON1.3(RD+_3)', 'R11.2', 'TVS1.1(I/O1_1)', 'TVS3.1(IO1_1)', 'U4.31(RXP_31)'] | others: 0 []
+    /RD- | here: ['LAN_CON1.6(RD-_6)', 'R10.2', 'TVS1.5(I/O4_5)', 'TVS3.2(IO2_2)', 'U4.30(RXN_30)'] | others: 0 []
+    /TD+ | here: ['LAN_CON1.1(TD+_1)', 'R13.2', 'TVS1.3(I/O2_3)', 'TVS2.2(IO2_2)', 'U4.29(TXP_29)'] | others: 0 []
+    /TD- | here: ['LAN_CON1.2(TD-_2)', 'R12.2', 'TVS1.4(I/O3_4)', 'TVS2.1(IO1_1)', 'U4.28(TXN_28)'] | others: 0 []
+    GND | here: ['C11.2', 'C13.2', 'C15.2', 'C16.2', 'C2.1', 'LAN_CON1.7(GND/NC_7)', 'LAN_CON1.8(NC/GND_8)', 'R26.2', 'TVS1.2(GND_2)', 'U4.24(TXD2_24)', 'U4.25(TXD3_25)', 'U4.33(GND_33)'] | others: 53 ['BAT1.2', 'C1.2', 'C14.2', 'C17.2', 'C18.2', 'C19.2', 'C20.2', 'C21.1', 'C22.2', 'C25.2']
+    Net-(ACT1-A) | here: ['U4.3(LED1/REGOFF_3)'] | others: 1 ['ACT1.2']
+    Net-(LAN_CON1-RCT) | here: ['C11.1', 'C13.1', 'C15.1', 'C16.1', 'L1.2(2_2)', 'LAN_CON1.4(TCT_4)', 'LAN_CON1.5(RCT_5)', 'R10.1', 'R11.1', 'R12.1', 'R13.1', 'U4.1(VDD2A_1)', 'U4.27(VDD1A_27)'] | others: 1 ['R14.1']
+    Net-(LAN_CON1-Shield) | here: ['C2.2', 'LAN_CON1.0(Shield_0)'] | others: 0 []
+    Net-(LNK1-K) | here: ['U4.2(LED2/NINTSEL_2)'] | others: 1 ['LNK1.1']
+    Net-(U4-NRST) | here: ['U4.19(NRST_19)'] | others: 2 ['C21.2', 'R25.1']
+    Net-(U4-RBIAS) | here: ['R26.1', 'U4.32(RBIAS_32)'] | others: 0 []
+    Net-(U4-RXCLK{slash}PHYAD1) | here: ['U4.7(RXCLK/PHYAD1_7)'] | others: 1 ['RM1.1.2']
+    Net-(U4-RXD2{slash}RMIISEL) | here: ['U4.9(RXD2/RMIISEL_9)'] | others: 1 ['RM1.3.2']
+    Net-(U4-RXD3{slash}PHYAD2) | here: ['U4.8(RXD3/PHYAD2_8)'] | others: 1 ['RM1.2.2']
+    Net-(U4-RXER{slash}RXD4{slash}PHYAD0) | here: ['U4.13(RXER/RXD4/PHYAD0_13)'] | others: 1 ['R41.2']
+    Net-(U4-VDDCR) | here: ['U4.6(VDDCR_6)'] | others: 2 ['C17.1', 'C18.1']
+    Spare1 | here: ['LAN_CON1.9(PW+_9)'] | others: 9 ['C24.1', 'C27.1', 'D8.1', 'R28.2', 'R42.1', 'R52.1', 'R7.1', 'U5.3', 'U9.1']
+    Spare2 | here: ['LAN_CON1.10(PW-_10)'] | others: 6 ['C24.2', 'D8.2', 'R53.2', 'R54.1', 'U9.4', 'U9.9']
+    unconnected-(U4-CRS-Pad14) | here: ['U4.14(CRS_14)'] | others: 0 []
+    unconnected-(U4-NINT{slash}TXER{slash}TXD4-Pad18) | here: ['U4.18(NINT/TXER/TXD4_18)'] | others: 0 []
+    unconnected-(U4-RXDV-Pad26) | here: ['U4.26(RXDV_26)'] | others: 0 []
+    unconnected-(U4-TXCLK-Pad20) | here: ['U4.20(TXCLK_20)'] | others: 0 []
+    unconnected-(U4-XTAL2-Pad4) | here: ['U4.4(XTAL2_4)'] | others: 0 []
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    The routing list is built: 13 RCT pads, the four TD/RD differential pairs, +3.3VLAN, RBIAS, the shield, and GND on its three planes. Next I'll look at the board and its keepout zones.
+    
+
+== STEP 7: Bash  Render board and list keepout/zone details
+    cd /home/workdir/project && mkdir -p /tmp/work/l0 && kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,Edge.Cuts,F.SilkS,F.Fab,F.CrtYd --page-size-mode 2 --exclude-drawing-sheet -o /tmp/work/l0/all.svg ESP32-PoE_Rev_M2.kicad_pcb >/dev/null 2>&1; rsvg-convert -h 1500 -b white /tmp/work/l0/all.svg -o /tmp/work/l0/all.png; python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard("/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pcb")
+    for z in b.Zones():
+        if z.GetIsRuleArea():
+            o=z.Outline().COutline(0)
+            pts=[(round(o.CPoint(i).x/1e6,3),round(o.CPoint(i).y/1e6,3)) for i in range(o.PointCount())]
+            print([pcbnew.LayerName(l) for l in z.GetLayerSet().Seq()], "noTracks",z.GetDoNotAllowTracks(),"noVias",z.GetDoNotAllowVias(),"noPads",z.GetDoNotAllowPads(),"noFP",z.GetDoNotAllowFootprints(),"noPour",z.GetDoNotAllowZoneFills(), pts)
+    for z in b.Zones():
+        if not z.GetIsRuleArea():
+            o=z.Outline().COutline(0)
+            pts=[(round(o.CPoint(i).x/1e6,3),round(o.CPoint(i).y/1e6,3)) for i in range(o.PointCount())]
+            print(z.GetNetname(), [pcbnew.LayerName(l) for l in z.GetLayerSet().Seq()], "connect", z.GetPadConnection(), "thermal gap", z.GetThermalReliefGap()/1e6, "spoke", z.GetThermalReliefSpokeWidth()/1e6, "minw", z.GetMinThickness()/1e6, "islands", z.GetIslandRemovalMode(), pts)
+    for d in b.GetDrawings():
+        if d.GetLayerName()=="Edge.Cuts":
+            print(d.GetShapeStr(), d.GetStart().x/1e6, d.GetStart().y/1e6, d.GetEnd().x/1e6, d.GetEnd().y/1e6, d.GetWidth()/1e6)
+    EOF
+
+== STEP 8: Read  /tmp/work/l0/all.png
+    {
+      "file_path": "/tmp/work/l0/all.png"
+    }
+   -- result
+    ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu'] noTracks False noVias False noPads False noFP False noPour True [(100.965, 169.926), (100.965, 164.465), (99.695, 163.195), (99.695, 159.766), (100.203, 159.766), (100.203, 154.305), (99.06, 154.305), (99.06, 163.957), (99.885, 164.719), (99.885, 169.926)]
+    ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu'] noTracks False noVias False noPads False noFP False noPour True [(115.062, 96.965), (113.792, 96.965), (113.792, 91.948), (115.062, 91.948)]
+    ['F.Cu', 'In1.Cu', 'In2.Cu'] noTracks False noVias False noPads False noFP False noPour True [(100.33, 160.274), (117.729, 160.274), (117.729, 154.432), (100.584, 154.432), (100.33, 154.432)]
+    ['B.Cu'] noTracks False noVias False noPads False noFP False noPour True [(114.554, 163.449), (106.934, 163.449), (103.505, 160.02), (100.33, 160.02), (100.33, 155.067), (101.092, 154.305), (102.235, 154.305), (102.235, 154.432), (117.729, 154.432), (117.729, 160.02), (114.554, 160.02)]
+    ['B.Cu'] noTracks False noVias False noPads False noFP False noPour True [(106.708, 141.034), (107.724, 141.034), (107.724, 141.415), (106.708, 141.415)]
+    ['B.Cu'] noTracks False noVias False noPads False noFP False noPour True [(106.68, 142.113), (106.68, 143.51), (107.569, 143.51), (107.569, 142.113)]
+    ['B.Cu'] noTracks False noVias False noPads False noFP False noPour True [(91.821, 150.241), (91.821, 152.425), (92.456, 153.06), (92.456, 153.797), (95.504, 153.797), (95.504, 152.019), (95.123, 151.638), (93.853, 151.638), (93.853, 150.241)]
+    ['B.Cu'] noTracks False noVias False noPads False noFP False noPour True [(112.395, 136.017), (113.411, 136.017), (113.97, 136.017), (113.97, 136.779), (112.395, 136.779)]
+    GND ['F.Cu'] connect 1 thermal gap 0.508 spoke 1.27 minw 0.254 islands 0 [(118.15, 90.296), (118.15, 154.416), (117.841, 154.544), (117.729, 154.432), (100.384, 154.432), (100.292, 154.394), (100.203, 154.305), (99.06, 154.305), (99.06, 163.957), (99.844, 164.68), (99.885, 164.776), (99.885, 170.004), (99.739, 170.15), (90.296, 170.15), (90.15, 170.004), (90.15, 163.885), (90.189, 163.792), (91.313, 162.687), (91.313, 153.797), (90.189, 152.692), (90.15, 152.599), (90.15, 90.296), (90.296, 90.15), (118.004, 90.15)]
+    GND ['B.Cu'] connect 1 thermal gap 0.508 spoke 1.27 minw 0.254 islands 0 [(118.15, 90.296), (118.15, 154.416), (117.841, 154.544), (117.729, 154.432), (102.416, 154.432), (102.324, 154.394), (102.235, 154.305), (101.092, 154.305), (100.512, 154.885), (100.203, 154.757), (100.203, 154.305), (99.06, 154.305), (99.06, 163.957), (99.844, 164.68), (99.885, 164.776), (99.885, 170.004), (99.739, 170.15), (90.296, 170.15), (90.15, 170.004), (90.15, 163.885), (90.189, 163.792), (91.313, 162.687), (91.313, 153.797), (90.189, 152.692), (90.15, 152.599), (90.15, 90.296), (90.296, 90.15), (118.004, 90.15)]
+    GND ['In1.Cu'] connect 1 thermal gap 0.508 spoke 0.508 minw 0.254 islands 0 [(118.15, 90.296), (118.15, 154.416), (117.841, 154.544), (117.729, 154.432), (100.384, 154.432), (100.292, 154.394), (100.203, 154.305), (99.06, 154.305), (99.06, 163.957), (99.844, 164.68), (99.885, 164.776), (99.885, 170.004), (99.739, 170.15), (90.296, 170.15), (90.15, 170.004), (90.15, 163.885), (90.189, 163.792), (91.313, 162.687), (91.313, 153.797), (90.189, 152.692), (90.15, 152.599), (90.15, 90.296), (90.296, 90.15), (118.004, 90.15)]
+    +3.3V ['In2.Cu'] connect 1 thermal gap 0.508 spoke 0.508 minw 0.254 islands 0 [(118.15, 90.296), (118.15, 154.416), (117.841, 154.544), (117.729, 154.432), (100.384, 154.432), (100.292, 154.394), (100.203, 154.305), (99.06, 154.305), (99.06, 163.957), (99.844, 164.68), (99.885, 164.776), (99.885, 170.004), (99.739, 170.15), (90.296, 170.15), (90.15, 170.004), (90.15, 163.885), (90.189, 163.792), (91.313, 162.687), (91.313, 153.797), (90.189, 152.692), (90.15, 152.599), (90.15, 90.296), (90.296, 90.15), (118.004, 90.15)]
+    Line 90.15 90.15 118.15 90.15 0.254
+    Line 90.15 152.654 90.15 90.15 0.254
+    Line 90.15 152.654 91.313 153.797 0.254
+    Line 90.15 163.83 90.15 170.15 0.254
+    Line 90.15 170.15 118.15 170.15 0.254
+    Line 91.313 153.797 91.313 162.687 0.254
+    Line 91.313 162.687 90.15 163.83 0.254
+    Line 118.15 170.15 118.15 90.15 0.254
+   -- result
+    [image]
+
+== MODEL SAYS
+    Let me check the project's design rules and netclasses before planning placement.
+
+== STEP 9: Bash  Show design rules and netclasses
+    python3 -c "
+    import json
+    p=json.load(open('ESP32-PoE_Rev_M2.kicad_pro'))
+    print(json.dumps(p['board']['design_settings'],indent=1)[:5000])
+    print(json.dumps(p['net_settings'],indent=1)[:3000])
+    "; ls /home/workdir/project/*.kicad_dru 2>/dev/null; which java freerouting 2>/dev/null; pip list 2>/dev/null | grep -i -E "shapely|numpy|pillow|scipy"
+   -- result
+    {
+     "defaults": {
+      "apply_defaults_to_fp_barcodes": false,
+      "apply_defaults_to_fp_dimensions": false,
+      "apply_defaults_to_fp_fields": false,
+      "apply_defaults_to_fp_shapes": false,
+      "apply_defaults_to_fp_text": false,
+      "board_outline_line_width": 0.05,
+      "copper_line_width": 0.2,
+      "copper_text_italic": false,
+      "copper_text_size_h": 1.5,
+      "copper_text_size_v": 1.5,
+      "copper_text_thickness": 0.3,
+      "copper_text_upright": false,
+      "courtyard_line_width": 0.05,
+      "dimension_precision": 4,
+      "dimension_units": 3,
+      "dimensions": {
+       "arrow_length": 1270000,
+       "extension_offset": 500000,
+       "keep_text_aligned": true,
+       "suppress_zeroes": false,
+       "text_position": 0,
+       "units_format": 1
+      },
+      "fab_line_width": 0.1,
+      "fab_text_italic": false,
+      "fab_text_size_h": 1.0,
+      "fab_text_size_v": 1.0,
+      "fab_text_thickness": 0.15,
+      "fab_text_upright": false,
+      "other_line_width": 0.1,
+      "other_text_italic": false,
+      "other_text_size_h": 1.0,
+      "other_text_size_v": 1.0,
+      "other_text_thickness": 0.15,
+      "other_text_upright": false,
+      "pads": {
+       "drill": 3.3,
+       "height": 6.3,
+    ... (167 more lines; use --full)
+
+== MODEL SAYS
+    Netclass Default: 0.1524 mm track/clearance, 0.7/0.4 vias. Now the footprint courtyards and the connector's outline, so I know what space is free.
+
+== STEP 10: Bash  Get courtyard extents of each footprint
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard("ESP32-PoE_Rev_M2.kicad_pcb")
+    for fp in b.GetFootprints():
+        p=fp.GetPosition()
+        cy = fp.GetCourtyard(pcbnew.F_Cu)
+        bb = cy.BBox() if cy.OutlineCount() else None
+        s = f"{fp.GetReference():8s}"
+        if bb: s += f" crtyd rel x[{(bb.GetX()-p.x)/1e6:.3f},{(bb.GetRight()-p.x)/1e6:.3f}] y[{(bb.GetY()-p.y)/1e6:.3f},{(bb.GetBottom()-p.y)/1e6:.3f}]"
+        print(s)
+        if fp.GetReference()=="LAN_CON1":
+            for i in range(cy.OutlineCount()):
+                o=cy.COutline(i); print("  crtyd pts", [(round(o.CPoint(j).x/1e6,3),round(o.CPoint(j).y/1e6,3)) for j in range(o.PointCount())])
+            for g in fp.GraphicalItems():
+                if g.GetLayerName() in ("F.SilkS","F.CrtYd","Edge.Cuts","F.Fab"):
+                    bb=g.GetBoundingBox(); print("  ",g.GetLayerName(), g.GetShapeStr() if hasattr(g,'GetShapeStr') else g.GetClass(), round(bb.GetX()/1e6,3), round(bb.GetY()/1e6,3), round(bb.GetRight()/1e6,3), round(bb.GetBottom()/1e6,3))
+    EOF
+   -- result
+    C15     
+    C16     
+    L1      
+    R13     
+    LAN_CON1
+       F.Fab Line 100.204 153.719 116.458 175.973
+       F.Fab Line 100.204 153.719 116.458 175.973
+    C2      
+    R10     
+    C11     
+    R12     
+    R11     
+    TVS2    
+    TVS3    
+    TVS1    
+    U4      
+    R26     
+    C13
+
+== MODEL SAYS
+    No courtyards are defined, so I'll judge spacing from pads and silkscreen. Let me see the connector's silkscreen and the other footprints' silk extents.
+
+== STEP 11: Bash  Get graphic extents per footprint layer
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard("ESP32-PoE_Rev_M2.kicad_pcb")
+    for fp in b.GetFootprints():
+        p=fp.GetPosition()
+        layers={}
+        for g in fp.GraphicalItems():
+            ln=g.GetLayerName()
+            bb=g.GetBoundingBox()
+            r=layers.setdefault(ln,[1e9,1e9,-1e9,-1e9])
+            r[0]=min(r[0],bb.GetX());r[1]=min(r[1],bb.GetY());r[2]=max(r[2],bb.GetRight());r[3]=max(r[3],bb.GetBottom())
+        print(fp.GetReference(), {k:[round((v[0]-p.x)/1e6,2),round((v[1]-p.y)/1e6,2),round((v[2]-p.x)/1e6,2),round((v[3]-p.y)/1e6,2)] for k,v in layers.items()})
+        ref=fp.Reference(); print("   ref text at", round((ref.GetPosition().x-p.x)/1e6,2), round((ref.GetPosition().y-p.y)/1e6,2), ref.GetLayerName(), ref.IsVisible(), ref.GetTextHeight()/1e6, "angle", ref.GetTextAngleDegrees())
+    lan=[f for f in b.GetFootprints() if f.GetReference()=="LAN_CON1"][0]
+    for g in lan.GraphicalItems():
+        if g.GetLayerName()=="F.SilkS":
+            print("  silk", g.GetShapeStr(), round(g.GetStart().x/1e6,3), round(g.GetStart().y/1e6,3), round(g.GetEnd().x/1e6,3), round(g.GetEnd().y/1e6,3))
+    EOF
+   -- result
+    C15 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at -1.78 -0.76 F.Silkscreen True 0.762 angle 0.0
+    C16 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at -0.86 1.45 F.Silkscreen True 0.762 angle 90.0
+    L1 {'F.Silkscreen': [-0.56, -1.02, 0.53, 1.02], 'User.Drawings': [-2.21, -1.02, 2.21, 1.02]}
+       ref text at -1.27 1.27 F.Silkscreen True 0.762 angle 180.0
+    R13 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at 1.4 -0.25 F.Silkscreen True 0.635 angle 90.0
+    LAN_CON1 {'F.Silkscreen': [-8.13, -11.13, 8.13, 11.13], 'F.Fab': [-8.13, -11.13, 8.13, 11.13]}
+       ref text at 9.02 -7.75 F.Silkscreen True 0.762 angle 90.0
+    C2 {'F.Silkscreen': [-0.89, -1.27, 0.89, 1.27], 'User.Drawings': [-2.54, -1.27, 2.54, 1.27], 'F.Fab': [-1.73, -0.84, 1.73, 0.84]}
+       ref text at 0.0 2.18 F.Silkscreen True 0.889 angle 180.0
+    R10 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at 1.4 0.89 F.Silkscreen True 0.635 angle 270.0
+    C11 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at -0.38 -1.78 F.Silkscreen True 0.762 angle 90.0
+    R12 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at 1.14 -0.89 F.Silkscreen True 0.635 angle 0.0
+    R11 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at 1.4 1.78 F.Silkscreen True 0.635 angle 90.0
+    TVS2 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at 0.36 1.83 F.Silkscreen True 0.635 angle 90.0
+    TVS3 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at -0.99 -1.78 F.Silkscreen True 0.635 angle 270.0
+    TVS1 {'F.Silkscreen': [-0.69, -1.52, 0.7, 1.54], 'User.Drawings': [-0.88, -1.48, 0.88, 1.48]}
+       ref text at 2.51 1.61 F.Silkscreen True 0.635 angle 90.0
+    U4 {'F.Silkscreen': [-3.17, -2.63, 2.63, 3.17], 'F.Fab': [-2.71, -2.71, 2.71, 2.71]}
+       ref text at -3.68 1.02 F.Silkscreen True 0.889 angle 270.0
+    R26 {'F.Silkscreen': [-0.37, -0.56, 0.37, 0.56], 'User.Drawings': [-1.02, -0.57, 1.02, 0.57], 'F.Fab': [-0.53, -0.28, 0.53, 0.28]}
+       ref text at 0.98 1.17 F.Silkscreen True 0.762 angle 0.0
+    C13 {'F.Silkscreen': [-0.64, -0.89, 0.64, 0.89], 'User.Drawings': [-1.78, -0.89, 1.78, 0.89], 'F.Fab': [-0.84, -0.46, 0.84, 0.46]}
+       ref text at 0.05 1.7 F.Silkscreen True 0.762 angle 0.0
+
+== MODEL SAYS
+    Let me get a DRC baseline and check whether the connector's two shield pads count as internally joined.
+
+== STEP 12: Bash  Check jumper attribute and run baseline DRC
+    grep -n "duplicate_pad_numbers_are_jumpers\|jumper_pad_groups" ESP32-PoE_Rev_M2.kicad_pcb | head -20; sed -n 1087,1100p ESP32-PoE_Rev_M2.kicad_pcb; mkdir -p /tmp/work/drc && kicad-cli pcb drc --schematic-parity -o /tmp/work/drc/base.rpt ESP32-PoE_Rev_M2.kicad_pcb >/dev/null 2>&1; grep -E "^\*\*|^\[" /tmp/work/drc/base.rpt | sort | uniq -c | sort -rn | head -30
+   -- result
+    248:		(duplicate_pad_numbers_are_jumpers no)
+    490:		(duplicate_pad_numbers_are_jumpers no)
+    733:		(duplicate_pad_numbers_are_jumpers no)
+    935:		(duplicate_pad_numbers_are_jumpers no)
+    1139:		(duplicate_pad_numbers_are_jumpers no)
+    1480:		(duplicate_pad_numbers_are_jumpers no)
+    1720:		(duplicate_pad_numbers_are_jumpers no)
+    1960:		(duplicate_pad_numbers_are_jumpers no)
+    2200:		(duplicate_pad_numbers_are_jumpers no)
+    2440:		(duplicate_pad_numbers_are_jumpers no)
+    2647:		(duplicate_pad_numbers_are_jumpers no)
+    2856:		(duplicate_pad_numbers_are_jumpers no)
+    3064:		(duplicate_pad_numbers_are_jumpers no)
+    3346:		(duplicate_pad_numbers_are_jumpers no)
+    4095:		(duplicate_pad_numbers_are_jumpers no)
+    4338:		(duplicate_pad_numbers_are_jumpers no)
+    	(footprint "OLIMEX_Connectors-FP:RJP-003TC1(LPJ4112CNL)"
+    		(locked yes)
+    		(layer "F.Cu")
+    		(uuid "00000000-0000-0000-0000-0000611e553f")
+    		(at 108.331 164.846)
+    		(property "Reference" "LAN_CON1"
+    			(at 9.017 -7.747 90)
+    			(layer "F.SilkS")
+    			(uuid "21a8ccb5-6779-43cf-8667-449750f39b80")
+    			(effects
+    				(font
+    					(size 0.762 0.762)
+    					(thickness 0.1905)
+    				)
+         43 [unconnected_items]: Missing connection between items
+         11 [lib_footprint_issues]: The current configuration does not include the footprint library 'OLIMEX_RLC-FP'
+          4 [isolated_copper]: Isolated copper fill
+          3 [lib_footprint_issues]: The current configuration does not include the footprint library 'OLIMEX_Diodes-FP'
+          2 [footprint_symbol_field_mismatch]: Field 'Description' differs (PCB: 'GiGuard series of ESD Suppression Diodes, Bi-directional Leadless Transient Voltage Suppressor Diodes Provide ESD Protection for High Speed Communication and Data Lines', Schematic: '')
+          1 [net_conflict]: Pad missing net given by schematic (unconnected-(U4-XTAL2-Pad4))
+          1 [net_conflict]: Pad missing net given by schematic (unconnected-(U4-TXCLK-Pad20))
+          1 [net_conflict]: Pad missing net given by schematic (unconnected-(U4-RXDV-Pad26))
+          1 [net_conflict]: Pad missing net given by schematic (unconnected-(U4-NINT{slash}TXER{slash}TXD4-Pad18))
+          1 [net_conflict]: Pad missing net given by schematic (unconnected-(U4-CRS-Pad14))
+    ... (20 more lines; use --full)
+
+== MODEL THINKS
+    Schematic-parity warnings are expected because most of the schematic's parts aren't on this board. I'm checking the 43 unconnected items next, including whether the two shield pads need a trace between them.
+    
+
+== STEP 13: Bash  List unconnected items from baseline DRC
+    cd /tmp/work/drc && python3 - <<'EOF'
+    import re
+    t=open('base.rpt').read()
+    blocks=t.split('\n[')
+    for b in blocks:
+        if b.startswith('unconnected_items'):
+            lines=[l.strip() for l in b.split('\n')[1:4] if l.strip()]
+            print(' | '.join(lines))
+    EOF
+   -- result
+    Local override; error | @(96.3450 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C11 on F.Cu | @(99.6190 mm, 182.7850 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C13 on F.Cu
+    Local override; error | @(99.6190 mm, 182.7850 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C13 on F.Cu | @(103.6550 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C15 on F.Cu
+    Local override; error | @(103.6550 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C15 on F.Cu | @(106.6710 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C16 on F.Cu
+    Local override; error | @(106.6710 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C16 on F.Cu | @(112.2310 mm, 182.9120 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+    Local override; error | @(106.6710 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C16 on F.Cu | @(106.4260 mm, 158.3460 mm): PTH pad 4 [Net-(LAN_CON1-RCT)] of LAN_CON1
+    Local override; error | @(107.6960 mm, 155.8060 mm): PTH pad 5 [Net-(LAN_CON1-RCT)] of LAN_CON1 | @(106.4260 mm, 158.3460 mm): PTH pad 4 [Net-(LAN_CON1-RCT)] of LAN_CON1
+    Local override; error | @(114.7430 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R10 on F.Cu | @(112.2310 mm, 182.9120 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+    Local override; error | @(117.7590 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R11 on F.Cu | @(114.7430 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R10 on F.Cu
+    Local override; error | @(120.7750 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R12 on F.Cu | @(117.7590 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R11 on F.Cu
+    Local override; error | @(123.7910 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R13 on F.Cu | @(120.7750 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R12 on F.Cu
+    Local override; error | @(141.3050 mm, 184.3770 mm): Pad 27 [Net-(LAN_CON1-RCT)] of U4 on F.Cu | @(123.7910 mm, 182.5520 mm): Pad 1 [Net-(LAN_CON1-RCT)] of R13 on F.Cu
+    Local override; error | @(142.0050 mm, 187.5770 mm): Pad 1 [Net-(LAN_CON1-RCT)] of U4 on F.Cu | @(141.3050 mm, 184.3770 mm): Pad 27 [Net-(LAN_CON1-RCT)] of U4 on F.Cu
+    Local override; error | @(90.5310 mm, 183.1660 mm): Pad 1 [GND] of C2 on F.Cu | @(97.3610 mm, 182.5520 mm): Pad 2 [GND] of C11 on F.Cu
+    Local override; error | @(97.3610 mm, 182.5520 mm): Pad 2 [GND] of C11 on F.Cu | @(101.3970 mm, 182.7850 mm): Pad 2 [GND] of C13 on F.Cu
+    Local override; error | @(101.3970 mm, 182.7850 mm): Pad 2 [GND] of C13 on F.Cu | @(104.6710 mm, 182.5520 mm): Pad 2 [GND] of C15 on F.Cu
+    Local override; error | @(104.6710 mm, 182.5520 mm): Pad 2 [GND] of C15 on F.Cu | @(107.6870 mm, 182.5520 mm): Pad 2 [GND] of C16 on F.Cu
+    Local override; error | @(111.5060 mm, 158.3460 mm): PTH pad 8 [GND] of LAN_CON1 | @(110.2360 mm, 155.8060 mm): PTH pad 7 [GND] of LAN_CON1
+    Local override; error | @(111.5060 mm, 158.3460 mm): PTH pad 8 [GND] of LAN_CON1 | @(107.6870 mm, 182.5520 mm): Pad 2 [GND] of C16 on F.Cu
+    Local override; error | @(127.8230 mm, 182.5520 mm): Pad 2 [GND] of R26 on F.Cu | @(107.6870 mm, 182.5520 mm): Pad 2 [GND] of C16 on F.Cu
+    Local override; error | @(132.7730 mm, 183.5020 mm): Pad 2 [GND] of TVS1 on F.Cu | @(127.8230 mm, 182.5520 mm): Pad 2 [GND] of R26 on F.Cu
+    Local override; error | @(141.3050 mm, 183.3770 mm): Pad 25 [GND] of U4 on F.Cu | @(142.0050 mm, 182.6770 mm): Pad 24 [GND] of U4 on F.Cu
+    Local override; error | @(141.3050 mm, 183.3770 mm): Pad 25 [GND] of U4 on F.Cu | @(142.4550 mm, 184.6270 mm): PTH pad 33 [GND] of U4
+    Local override; error | @(141.3050 mm, 183.3770 mm): Pad 25 [GND] of U4 on F.Cu | @(132.7730 mm, 183.5020 mm): Pad 2 [GND] of TVS1 on F.Cu
+    Local override; error | @(110.1990 mm, 182.9120 mm): Pad 1 [+3.3VLAN] of L1 on F.Cu | @(146.2050 mm, 185.3770 mm): Pad 12 [+3.3VLAN] of U4 on F.Cu
+    Local override; error | @(102.6160 mm, 155.8060 mm): PTH pad 1 [/TD+] of LAN_CON1 | @(124.8070 mm, 182.5520 mm): Pad 2 [/TD+] of R13 on F.Cu
+    Local override; error | @(132.7730 mm, 182.5520 mm): Pad 3 [/TD+] of TVS1 on F.Cu | @(136.1390 mm, 182.5520 mm): Pad 2 [/TD+] of TVS2 on F.Cu
+    Local override; error | @(132.7730 mm, 182.5520 mm): Pad 3 [/TD+] of TVS1 on F.Cu | @(124.8070 mm, 182.5520 mm): Pad 2 [/TD+] of R13 on F.Cu
+    Local override; error | @(141.3050 mm, 185.3770 mm): Pad 29 [/TD+] of U4 on F.Cu | @(136.1390 mm, 182.5520 mm): Pad 2 [/TD+] of TVS2 on F.Cu
+    Local override; error | @(100.5310 mm, 161.9460 mm): PTH pad 0 [Net-(LAN_CON1-Shield)] of LAN_CON1 | @(94.0870 mm, 183.1660 mm): Pad 2 [Net-(LAN_CON1-Shield)] of C2 on F.Cu
+    Local override; error | @(116.1310 mm, 161.9460 mm): PTH pad 0 [Net-(LAN_CON1-Shield)] of LAN_CON1 | @(100.5310 mm, 161.9460 mm): PTH pad 0 [Net-(LAN_CON1-Shield)] of LAN_CON1
+    Local override; error | @(103.8860 mm, 158.3460 mm): PTH pad 2 [/TD-] of LAN_CON1 | @(121.7910 mm, 182.5520 mm): Pad 2 [/TD-] of R12 on F.Cu
+    Local override; error | @(130.1730 mm, 182.5520 mm): Pad 4 [/TD-] of TVS1 on F.Cu | @(135.1230 mm, 182.5520 mm): Pad 1 [/TD-] of TVS2 on F.Cu
+    Local override; error | @(130.1730 mm, 182.5520 mm): Pad 4 [/TD-] of TVS1 on F.Cu | @(121.7910 mm, 182.5520 mm): Pad 2 [/TD-] of R12 on F.Cu
+    Local override; error | @(141.3050 mm, 184.8770 mm): Pad 28 [/TD-] of U4 on F.Cu | @(135.1230 mm, 182.5520 mm): Pad 1 [/TD-] of TVS2 on F.Cu
+    Local override; error | @(105.1560 mm, 155.8060 mm): PTH pad 3 [/RD+] of LAN_CON1 | @(118.7750 mm, 182.5520 mm): Pad 2 [/RD+] of R11 on F.Cu
+    Local override; error | @(118.7750 mm, 182.5520 mm): Pad 2 [/RD+] of R11 on F.Cu | @(132.7730 mm, 184.4520 mm): Pad 1 [/RD+] of TVS1 on F.Cu
+    Local override; error | @(132.7730 mm, 184.4520 mm): Pad 1 [/RD+] of TVS1 on F.Cu | @(138.1390 mm, 182.5520 mm): Pad 1 [/RD+] of TVS3 on F.Cu
+    Local override; error | @(141.3050 mm, 186.3770 mm): Pad 31 [/RD+] of U4 on F.Cu | @(138.1390 mm, 182.5520 mm): Pad 1 [/RD+] of TVS3 on F.Cu
+    Local override; error | @(108.9660 mm, 158.3460 mm): PTH pad 6 [/RD-] of LAN_CON1 | @(115.7590 mm, 182.5520 mm): Pad 2 [/RD-] of R10 on F.Cu
+    Local override; error | @(115.7590 mm, 182.5520 mm): Pad 2 [/RD-] of R10 on F.Cu | @(130.1730 mm, 184.4520 mm): Pad 5 [/RD-] of TVS1 on F.Cu
+    ... (4 more lines; use --full)
+
+== MODEL THINKS
+    Baseline shows 43 unconnected items, including the shield pads and GND pins 7/8, which need copper links. I'm placing the parts and checking real pad coordinates before routing, with the TD/RD pairs and the RCT node planned across F.Cu and B.Cu.
+    
+
+== STEP 14: Bash  Place parts on a copy and print pad coordinates
+    mkdir -p /home/workdir/scripts && cat > /home/workdir/scripts/place.py <<'EOF'
+    import pcbnew, sys
+    SRC = sys.argv[1]; DST = sys.argv[2]
+    b = pcbnew.LoadBoard(SRC)
+    mm = pcbnew.FromMM
+    P = {
+     # ref: (x, y, rot)
+     "U4":   (102.8, 139.0, 90),
+     "TVS1": (103.19, 151.0, 90),
+     "TVS2": (101.732, 147.1, 0),
+     "TVS3": (104.648, 147.1, 180),
+     "R12":  (100.716, 145.7, 0),
+     "R13":  (102.748, 145.7, 180),
+     "R10":  (103.632, 144.1, 0),
+     "R11":  (105.664, 144.6, 180),
+     "R26":  (105.9, 142.6, 0),
+     "C16":  (106.4, 141.3, 270),
+     "C15":  (99.2, 142.85, 180),
+     "C11":  (108.8, 152.3, 0),
+     "L1":   (107.696, 136.5, 270),
+     "C13":  (109.9, 137.516, 0),
+     "C2":   (96.6, 161.946, 0),
+    }
+    for fp in b.GetFootprints():
+        r = fp.GetReference()
+        if r in P:
+            x, y, rot = P[r]
+            fp.SetOrientationDegrees(rot)
+            fp.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+    b.Save(DST)
+    for fp in b.GetFootprints():
+        r = fp.GetReference()
+        if r in P or r == "LAN_CON1":
+            for pad in fp.Pads():
+                if pad.GetNetname() and pad.GetNumber() not in ("33",):
+                    bb = pad.GetBoundingBox()
+                    print(f"{r}.{pad.GetNumber():3s} {pad.GetNetname():24s} ({pad.GetPosition().x/1e6:.3f},{pad.GetPosition().y/1e6:.3f}) x[{bb.GetX()/1e6:.3f},{bb.GetRight()/1e6:.3f}] y[{bb.GetY()/1e6:.3f},{bb.GetBottom()/1e6:.3f}]")
+    EOF
+    cd /home/workdir/project && cp ESP32-PoE_Rev_M2.kicad_pcb /tmp/work/original.kicad_pcb && python3 /home/workdir/scripts/place.py /tmp/work/original.kicad_pcb /tmp/work/placed.kicad_pcb
+   -- result
+    C15.1   Net-(LAN_CON1-RCT)       (99.708,142.850) x[99.458,99.958] y[142.575,143.125]
+    C15.2   GND                      (98.692,142.850) x[98.442,98.942] y[142.575,143.125]
+    C16.1   Net-(LAN_CON1-RCT)       (106.400,140.792) x[106.125,106.675] y[140.542,141.042]
+    C16.2   GND                      (106.400,141.808) x[106.125,106.675] y[141.558,142.058]
+    L1.1   +3.3VLAN                 (107.696,135.484) x[107.061,108.331] y[134.722,136.246]
+    L1.2   Net-(LAN_CON1-RCT)       (107.696,137.516) x[107.061,108.331] y[136.754,138.278]
+    R13.1   Net-(LAN_CON1-RCT)       (103.256,145.700) x[103.006,103.506] y[145.425,145.975]
+    R13.2   /TD+                     (102.240,145.700) x[101.990,102.490] y[145.425,145.975]
+    LAN_CON1.0   Net-(LAN_CON1-Shield)    (100.531,161.946) x[99.731,101.331] y[160.446,163.446]
+    LAN_CON1.0   Net-(LAN_CON1-Shield)    (116.131,161.946) x[115.331,116.931] y[160.446,163.446]
+    LAN_CON1.1   /TD+                     (102.616,155.806) x[101.854,103.378] y[155.044,156.568]
+    LAN_CON1.2   /TD-                     (103.886,158.346) x[103.124,104.648] y[157.584,159.108]
+    LAN_CON1.3   /RD+                     (105.156,155.806) x[104.394,105.918] y[155.044,156.568]
+    LAN_CON1.4   Net-(LAN_CON1-RCT)       (106.426,158.346) x[105.664,107.188] y[157.584,159.108]
+    LAN_CON1.5   Net-(LAN_CON1-RCT)       (107.696,155.806) x[106.934,108.458] y[155.044,156.568]
+    LAN_CON1.6   /RD-                     (108.966,158.346) x[108.204,109.728] y[157.584,159.108]
+    LAN_CON1.7   GND                      (110.236,155.806) x[109.474,110.998] y[155.044,156.568]
+    LAN_CON1.8   GND                      (111.506,158.346) x[110.744,112.268] y[157.584,159.108]
+    C2.1   GND                      (94.822,161.946) x[94.314,95.330] y[161.057,162.835]
+    C2.2   Net-(LAN_CON1-Shield)    (98.378,161.946) x[97.870,98.886] y[161.057,162.835]
+    R10.1   Net-(LAN_CON1-RCT)       (103.124,144.100) x[102.874,103.374] y[143.825,144.375]
+    R10.2   /RD-                     (104.140,144.100) x[103.890,104.390] y[143.825,144.375]
+    C11.1   Net-(LAN_CON1-RCT)       (108.292,152.300) x[108.042,108.542] y[152.025,152.575]
+    C11.2   GND                      (109.308,152.300) x[109.058,109.558] y[152.025,152.575]
+    R12.1   Net-(LAN_CON1-RCT)       (100.208,145.700) x[99.958,100.458] y[145.425,145.975]
+    R12.2   /TD-                     (101.224,145.700) x[100.974,101.474] y[145.425,145.975]
+    R11.1   Net-(LAN_CON1-RCT)       (106.172,144.600) x[105.922,106.422] y[144.325,144.875]
+    R11.2   /RD+                     (105.156,144.600) x[104.906,105.406] y[144.325,144.875]
+    TVS2.1   /TD-                     (101.224,147.100) x[100.974,101.474] y[146.825,147.375]
+    TVS2.2   /TD+                     (102.240,147.100) x[101.990,102.490] y[146.825,147.375]
+    TVS3.1   /RD+                     (105.156,147.100) x[104.906,105.406] y[146.825,147.375]
+    TVS3.2   /RD-                     (104.140,147.100) x[103.890,104.390] y[146.825,147.375]
+    TVS1.1   /RD+                     (104.140,149.700) x[103.865,104.415] y[149.100,150.300]
+    TVS1.2   GND                      (103.190,149.700) x[102.915,103.465] y[149.100,150.300]
+    TVS1.3   /TD+                     (102.240,149.700) x[101.965,102.515] y[149.100,150.300]
+    TVS1.4   /TD-                     (102.240,152.300) x[101.965,102.515] y[151.700,152.900]
+    TVS1.5   /RD-                     (104.140,152.300) x[103.865,104.415] y[151.700,152.900]
+    U4.1   Net-(LAN_CON1-RCT)       (105.250,140.750) x[104.850,105.650] y[140.625,140.875]
+    U4.12  +3.3VLAN                 (103.050,136.550) x[102.925,103.175] y[136.150,136.950]
+    U4.24  GND                      (100.350,140.750) x[99.950,100.750] y[140.625,140.875]
+    ... (11 more lines; use --full)
+
+== MODEL SAYS
+    Every pad lands where I calculated. Before writing the router script, a quick check of the KiCad 10 track/via API:
+
+== STEP 15: Bash  Inspect pcbnew via/track API
+    python3 - <<'EOF'
+    import pcbnew
+    b=pcbnew.BOARD()
+    v=pcbnew.PCB_VIA(b)
+    print([m for m in dir(v) if m.startswith(('SetWidth','SetDrill','SetViaType','SetLayerPair','SetFrontWidth','GetWidth'))])
+    import inspect
+    print(v.SetWidth.__doc__)
+    t=pcbnew.PCB_TRACK(b)
+    print([m for m in dir(t) if m.startswith('SetWidth')])
+    print([m for m in dir(pcbnew) if 'VIATYPE' in m])
+    print([m for m in dir(pcbnew.ZONE_FILLER)][:80])
+    EOF
+   -- result
+    ['GetWidth', 'GetWidthConstraint', 'SetDrill', 'SetDrillDefault', 'SetFrontWidth', 'SetLayerPair', 'SetViaType', 'SetWidth']
+    
+    SetWidth(PCB_VIA self, int aWidth)
+    SetWidth(PCB_VIA self, PCB_LAYER_ID aLayer, int aWidth)
+    
+    ['SetWidth']
+    ['VIATYPE_BLIND', 'VIATYPE_BURIED', 'VIATYPE_MICROVIA', 'VIATYPE_NOT_DEFINED', 'VIATYPE_THROUGH']
+    ['Fill', 'GetProgressReporter', 'IsDebug', 'SetProgressReporter', '__class__', '__delattr__', '__dict__', '__dir__', '__doc__', '__eq__', '__firstlineno__', '__format__', '__ge__', '__getattribute__', '__getstate__', '__gt__', '__hash__', '__init__', '__init_subclass__', '__le__', '__lt__', '__module__', '__ne__', '__new__', '__reduce__', '__reduce_ex__', '__repr__', '__setattr__', '__sizeof__', '__static_attributes__', '__str__', '__subclasshook__', '__swig_destroy__', '__weakref__', 'thisown']
+
+== MODEL SAYS
+    The API matches. Now the routing script: every track and via is spelled out explicitly, so I can iterate against DRC.
+
+== STEP 16: Bash  Route board copy, refill zones, run DRC
+    cat > /home/workdir/scripts/route.py <<'EOF'
+    import pcbnew, sys
+    SRC, DST = sys.argv[1], sys.argv[2]
+    b = pcbnew.LoadBoard(SRC)
+    mm = pcbnew.FromMM
+    NET = {n: b.FindNet(n) for n in ["/TD+","/TD-","/RD+","/RD-","GND","Net-(LAN_CON1-RCT)",
+           "Net-(LAN_CON1-Shield)","Net-(U4-RBIAS)","+3.3VLAN"]}
+    RCT, SHD, BIAS, V33 = "Net-(LAN_CON1-RCT)", "Net-(LAN_CON1-Shield)", "Net-(U4-RBIAS)", "+3.3VLAN"
+    F, B = pcbnew.F_Cu, pcbnew.B_Cu
+    
+    # remove any previous routing
+    for t in list(b.GetTracks()):
+        b.Remove(t)
+    
+    def trk(net, w, pts, layer=F):
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+            t = pcbnew.PCB_TRACK(b)
+            t.SetStart(pcbnew.VECTOR2I(mm(x1), mm(y1))); t.SetEnd(pcbnew.VECTOR2I(mm(x2), mm(y2)))
+            t.SetWidth(mm(w)); t.SetLayer(layer); t.SetNet(NET[net]); b.Add(t)
+    
+    def via(net, x, y):
+        v = pcbnew.PCB_VIA(b)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH); v.SetLayerPair(F, B)
+        v.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+        v.SetWidth(mm(0.7)); v.SetDrill(mm(0.4)); v.SetNet(NET[net]); b.Add(v)
+    
+    S = 0.2   # differential lane width
+    # ---------------- TD- : around the left of connector pin 1 ----------------
+    trk("/TD-", S, [(103.886,158.346),(101.859,158.346),(101.224,157.711),(101.224,147.1),
+                    (101.224,145.7),(101.224,143.7),(102.55,142.374),(102.55,141.45)])
+    trk("/TD-", S, [(101.224,152.3),(102.24,152.3)])                       # TVS1.4
+    # ---------------- TD+ : through the TVS1 channel ----------------
+    trk("/TD+", S, [(102.616,155.806),(102.616,153.95),(102.9,153.666),(102.9,150.94),
+                    (102.24,150.28),(102.24,149.7)])                       # TVS1.3
+    trk("/TD+", S, [(102.24,149.7),(102.24,147.1),(102.24,145.7),(102.24,143.4),
+                    (103.05,142.59),(103.05,141.45)])
+    # ---------------- RD- : between connector rows, B.Cu hop under TVS1 ----------------
+    trk("/RD-", S, [(108.966,158.346),(107.696,157.076),(104.521,157.076),(103.886,156.441),(103.886,153.6)])
+    trk("/RD-", S, [(103.886,153.6),(104.14,153.346),(104.14,152.3)])      # TVS1.5
+    trk("/RD-", S, [(103.886,153.6),(104.14,153.346),(104.14,148.2)], B)   # hop
+    trk("/RD-", S, [(104.14,148.2),(104.14,147.1),(104.14,144.1),(104.14,143.1),
+                    (103.55,142.51),(103.55,141.45)])
+    via("/RD-", 103.886, 153.6); via("/RD-", 104.14, 148.2)
+    # ---------------- RD+ ----------------
+    trk("/RD+", S, [(105.156,155.806),(105.156,147.1),(105.156,144.6),(105.156,143.5),
+                    (104.05,142.394),(104.05,141.45)])
+    trk("/RD+", S, [(105.156,149.7),(104.14,149.7)])                       # TVS1.1
+    # ---------------- RBIAS ----------------
+    trk(BIAS, S, [(104.55,141.45),(104.55,141.95),(105.2,142.6),(105.392,142.6)])
+    # ---------------- +3.3VLAN ----------------
+    trk(V33, 0.25, [(103.05,136.55),(103.05,135.484)])
+    trk(V33, 0.3, [(103.05,135.484),(107.696,135.484)])
+    # ---------------- RCT ----------------
+    trk(RCT, 0.4, [(107.696,137.516),(107.696,155.806)])                   # trunk L1.2 -> P5
+    trk(RCT, 0.3, [(107.696,137.516),(109.011,137.516)])                   # C13.1
+    trk(RCT, 0.25, [(105.25,140.75),(106.4,140.75)])                       # U4.1 -> C16.1
+    trk(RCT, 0.3, [(106.4,140.75),(107.696,140.75)])
+    trk(RCT, 0.3, [(106.172,144.6),(107.696,144.6)])                       # R11.1
+    trk(RCT, 0.3, [(108.292,152.3),(107.696,152.3)])                       # C11.1
+    trk(RCT, 0.25, [(102.05,141.45),(102.05,142.2)])                       # U4.27
+    trk(RCT, 0.3, [(102.05,142.2),(101.4,142.85),(100.55,142.85)])
+    trk(RCT, 0.3, [(99.708,142.85),(100.55,142.85)])                       # C15.1
+    trk(RCT, 0.3, [(100.208,145.7),(100.208,143.192),(100.55,142.85)])     # R12.1
+    trk(RCT, 0.3, [(103.256,145.7),(103.19,144.9),(103.124,144.1)])        # R13.1/R10.1
+    trk(RCT, 0.3, [(100.55,142.85),(102.6,144.9),(103.19,144.9),(107.696,144.9)], B)  # B.Cu rail
+    trk(RCT, 0.3, [(106.426,158.346),(107.696,155.806)], B)                # P4 -> P5
+    via(RCT, 100.55, 142.85); via(RCT, 103.19, 144.9); via(RCT, 107.696, 144.9)
+    # ---------------- GND ----------------
+    trk("GND", 0.3, [(103.19,149.7),(103.19,148.35)]); via("GND", 103.19, 148.35)         # TVS1.2
+    trk("GND", 0.3, [(106.4,141.808),(106.408,142.6),(106.408,143.55)]); via("GND", 106.408, 143.55)  # C16.2,R26.2
+    trk("GND", 0.3, [(98.692,142.85),(97.9,142.85)]); via("GND", 97.9, 142.85)            # C15.2
+    trk("GND", 0.4, [(110.789,137.516),(111.8,137.516)]); via("GND", 111.8, 137.516)      # C13.2
+    trk("GND", 0.4, [(111.506,158.346),(110.236,155.806),(110.236,151.4)]); via("GND", 110.236, 151.4)  # P8,P7
+    trk("GND", 0.3, [(109.308,152.3),(110.236,152.3)])                                    # C11.2
+    trk("GND", 0.25, [(100.35,140.75),(101.2,140.75)])                                    # U4.24 -> EP
+    trk("GND", 0.25, [(101.05,141.45),(101.05,140.6)])                                    # U4.25 -> EP
+    trk("GND", 0.4, [(94.822,161.946),(93.5,161.946)]); via("GND", 93.5, 161.946)         # C2.1
+    via("GND", 106.426, 153.5)                                                            # return-path stitch
+    # ---------------- Shield ----------------
+    trk(SHD, 0.5, [(98.378,161.946),(100.531,161.946)])
+    trk(SHD, 0.5, [(100.531,161.946),(116.131,161.946)], B)
+    
+    filler = pcbnew.ZONE_FILLER(b); filler.Fill(b.Zones())
+    b.Save(DST)
+    print("tracks:", len([t for t in b.GetTracks() if t.GetClass()=="PCB_TRACK"]), "vias:", len([t for t in b.GetTracks() if t.GetClass()=="PCB_VIA"]))
+    EOF
+    cd /tmp/work && python3 /home/workdir/scripts/route.py placed.kicad_pcb routed.kicad_pcb && kicad-cli pcb drc -o drc/r1.rpt routed.kicad_pcb >/dev/null 2>&1; grep -E "^\[" drc/r1.rpt | sed 's/:.*//' | sort | uniq -c
+   -- result
+    tracks: 73 vias: 12
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+          2 [silk_edge_clearance]
+          8 [silk_over_copper]
+         12 [silk_overlap]
+         14 [text_height]
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    Zero unconnected items and no clearance errors in the first DRC pass. That run used default rules, so I'm rerunning it with the project's rules and then checking the board.
+    
+
+== STEP 17: Bash  Rerun DRC with project rules
+    cd /tmp/work && cp /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro routed.kicad_pro && kicad-cli pcb drc -o drc/r1.rpt routed.kicad_pcb >/dev/null 2>&1; grep -E "^\[" drc/r1.rpt | sed 's/:.*//' | sort | uniq -c; grep -A4 -E "^\[(isolated_copper|silk_over_copper|starved|clearance|unconnected)" drc/r1.rpt | head -60
+   -- result
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+          8 [silk_over_copper]
+    [isolated_copper]: Isolated copper fill
+        Local override; warning
+        @(118.1500 mm, 90.2964 mm): Zone [+3.3V] on In2.Cu, priority 0
+    [lib_footprint_issues]: The current configuration does not include the footprint library 'OLIMEX_RLC-FP'
+        Local override; warning
+    --
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(104.9522 mm, 140.4364 mm): Reference field of C16
+        @(105.2500 mm, 140.2500 mm): Pad 2 [<no net>] of U4 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(105.0290 mm, 144.9890 mm): Reference field of R10
+        @(105.1560 mm, 144.6000 mm): Pad 2 [/RD+] of R11 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(104.9522 mm, 140.4364 mm): Reference field of C16
+        @(102.8000 mm, 139.0000 mm): Pad 33 [GND] of U4 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(105.6460 mm, 142.1555 mm): Segment of R26 on F.Silkscreen
+        @(106.4000 mm, 141.8080 mm): Pad 2 [GND] of C16 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(104.9522 mm, 140.4364 mm): Reference field of C16
+        @(105.2500 mm, 140.7500 mm): Pad 1 [Net-(LAN_CON1-RCT)] of U4 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(108.5850 mm, 136.0682 mm): Segment of L1 on F.Silkscreen
+        @(109.0110 mm, 137.5160 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C13 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(102.0876 mm, 148.9288 mm): Reference field of TVS2
+        @(102.2400 mm, 149.7000 mm): Pad 3 [/TD+] of TVS1 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask
+        Local override; warning
+        @(101.3510 mm, 145.9540 mm): Reference field of R13
+    ... (2 more lines; use --full)
+
+== MODEL THINKS
+    With the project rules, the board shows no errors; the remaining items are an isolated-copper warning on +3.3V (inherent, since nothing connects there), environment library-path warnings, and 8 silkscreen-over-pad warnings I'll clean up next.
+    
+
+== STEP 18: Bash  Render routed board and crop the circuit area
+    cd /tmp/work && rm -rf l1 && mkdir l1 && kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o l1/all.svg routed.kicad_pcb >/dev/null 2>&1; rsvg-convert -h 6000 -b white l1/all.svg -o l1/big.png && python3 -c "
+    from PIL import Image
+    im=Image.open('/tmp/work/l1/big.png'); print(im.size)
+    W,H=im.size; s=H/80.254
+    def px(x,y): return (int((x-90.023)*s), int((y-90.023)*s))
+    x0,y0=px(92,132); x1,y1=px(117,164)
+    im.crop((x0,y0,x1,y1)).save('/tmp/work/l1/area.png')
+    "
+
+== STEP 19: Read  /tmp/work/l1/area.png
+    {
+      "file_path": "/tmp/work/l1/area.png"
+    }
+   -- result
+    (2100, 6000)
+    Shell cwd was reset to /home/workdir
+   -- result
+    [image]
+
+== MODEL SAYS
+    Stacking both copper layers hides F.Cu under the B.Cu pour, so I'll render each copper layer separately, zoomed in.
+
+== STEP 20: Bash  Render F.Cu and B.Cu separately, cropped
+    cat > /home/workdir/scripts/render.py <<'EOF'
+    import sys, subprocess, os
+    from PIL import Image
+    # usage: render.py board.kicad_pcb outdir x0 y0 x1 y1 [layers...]
+    brd, out, x0, y0, x1, y1 = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:7])
+    os.makedirs(out, exist_ok=True)
+    sets = {"F": "F.Cu,F.SilkS,Edge.Cuts", "B": "B.Cu,Edge.Cuts", "In1": "In1.Cu,Edge.Cuts", "In2": "In2.Cu,Edge.Cuts"}
+    which = sys.argv[7:] or ["F", "B"]
+    for k in which:
+        svg = f"{out}/{k}.svg"
+        subprocess.run(["kicad-cli","pcb","export","svg","--mode-single","--layers",sets[k],"--page-size-mode","2",
+                        "--exclude-drawing-sheet","-o",svg,brd], capture_output=True)
+        subprocess.run(["rsvg-convert","-h","8000","-b","white",svg,"-o",f"{out}/{k}_big.png"])
+        im = Image.open(f"{out}/{k}_big.png"); s = im.size[1]/80.254
+        im.crop((int((x0-90.023)*s), int((y0-90.023)*s), int((x1-90.023)*s), int((y1-90.023)*s))).save(f"{out}/{k}_crop.png")
+        print(f"{out}/{k}_crop.png")
+    EOF
+    cd /tmp/work && python3 /home/workdir/scripts/render.py routed.kicad_pcb l1 96 133 113 160 F B
+
+== STEP 21: Read  /tmp/work/l1/F_crop.png
+    {
+      "file_path": "/tmp/work/l1/F_crop.png"
+    }
+   -- result
+    l1/F_crop.png
+    l1/B_crop.png
+    Shell cwd was reset to /home/workdir
+   -- result
+    [image]
+
+== MODEL THINKS
+    Routing looks correct, but silkscreen labels collide and the F.Cu GND pour has unfilled patches left of U4 and right of the RCT trunk. I'm checking the full layer to see why the pour is missing there.
+    
+
+== STEP 22: Bash  Render full F.Cu and report zone fill areas
+    cd /tmp/work && rsvg-convert -h 1400 -b white l1/F.svg -o l1/F_full.png && python3 - <<'EOF'
+    import pcbnew
+    b=pcbnew.LoadBoard('/tmp/work/routed.kicad_pcb')
+    for z in b.Zones():
+        if not z.GetIsRuleArea():
+            for l in z.GetLayerSet().Seq():
+                fp=z.GetFilledPolysList(l)
+                print(z.GetNetname(), pcbnew.LayerName(l), "outlines", fp.OutlineCount(), "area mm2", round(fp.Area()/1e12,1), "fillmode", z.GetFillMode(), "prio", z.GetAssignedPriority())
+    EOF
+
+== STEP 23: Read  /tmp/work/l1/F_full.png
+    {
+      "file_path": "/tmp/work/l1/F_full.png"
+    }
+   -- result
+    GND F.Cu outlines 3 area mm2 1578.5 fillmode 0 prio 1
+    GND B.Cu outlines 1 area mm2 1750.4 fillmode 0 prio 1
+    GND In1.Cu outlines 1 area mm2 1370.9 fillmode 0 prio 0
+    +3.3V In2.Cu outlines 1 area mm2 1782.8 fillmode 0 prio 0
+    Shell cwd was reset to /home/workdir
+   -- result
+    [image]
+
+== MODEL THINKS
+    The fill has irregular holes that my tracks don't explain, so I'm checking whether the zone outlines themselves contain those holes.
+    
+
+== STEP 24: Bash  Inspect zone outline holes and original fills
+    cd /tmp/work && python3 - <<'EOF'
+    import pcbnew
+    b=pcbnew.LoadBoard('/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pcb')
+    for z in b.Zones():
+        o=z.Outline()
+        print(z.GetNetname() or "(rule)", [pcbnew.LayerName(l) for l in z.GetLayerSet().Seq()], "outlines", o.OutlineCount(), "holes", [o.HoleCount(i) for i in range(o.OutlineCount())])
+        if not z.GetIsRuleArea():
+            print("   min island area", z.GetMinIslandArea()/1e12 if hasattr(z,'GetMinIslandArea') else None, "remove islands", z.GetIslandRemovalMode(), "hatch?", z.GetFillMode())
+            for l in z.GetLayerSet().Seq():
+                fp=z.GetFilledPolysList(l)
+                print("   orig fill", pcbnew.LayerName(l), "outlines", fp.OutlineCount(), "holes", [fp.HoleCount(i) for i in range(fp.OutlineCount())][:5], "area", round(fp.Area()/1e12,1))
+    EOF
+    sed -n 4575,4600p /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pcb
+   -- result
+    GND ['F.Cu'] outlines 1 holes [3]
+       min island area 10.0 remove islands 0 hatch? 0
+       orig fill F.Cu outlines 1 holes [0] area 1724.2
+    (rule) ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu'] outlines 1 holes [0]
+    (rule) ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu'] outlines 1 holes [0]
+    (rule) ['F.Cu', 'In1.Cu', 'In2.Cu'] outlines 1 holes [0]
+    (rule) ['B.Cu'] outlines 1 holes [0]
+    (rule) ['B.Cu'] outlines 1 holes [0]
+    GND ['B.Cu'] outlines 1 holes [7]
+       min island area 10.0 remove islands 0 hatch? 0
+       orig fill B.Cu outlines 1 holes [0] area 1810.3
+    (rule) ['B.Cu'] outlines 1 holes [0]
+    (rule) ['B.Cu'] outlines 1 holes [0]
+    (rule) ['B.Cu'] outlines 1 holes [0]
+    GND ['In1.Cu'] outlines 1 holes [3]
+       min island area 10.0 remove islands 0 hatch? 0
+       orig fill In1.Cu outlines 1 holes [0] area 1418.5
+    +3.3V ['In2.Cu'] outlines 1 holes [2]
+       min island area 10.0 remove islands 0 hatch? 0
+       orig fill In2.Cu outlines 1 holes [0] area 1852.1
+    			(type solid)
+    		)
+    		(layer "Edge.Cuts")
+    		(uuid "00000000-0000-0000-0000-00005ae2da25")
+    	)
+    	(zone
+    		(net "GND")
+    		(layer "F.Cu")
+    		(uuid "60423a60-04e4-415b-9579-274f093b9ec5")
+    		(hatch edge 0.508)
+    		(priority 1)
+    		(connect_pads
+    			(clearance 0.3048)
+    		)
+    		(min_thickness 0.254)
+    		(fill yes
+    			(thermal_gap 0.508)
+    			(thermal_bridge_width 1.27)
+    			(island_removal_mode 0)
+    		)
+    ... (7 more lines; use --full)
+
+== MODEL THINKS
+    The zone outlines have leftover cutouts from the original design (F.Cu 3, B.Cu 7, In1.Cu 3, In2.Cu 2), which I'll leave alone since they belong to the supplied planes. I'm checking how they sit against my circuit, especially In1.Cu, the GND plane under the F.Cu differential pairs.
+    
+
+== STEP 25: Bash  List zone cutout extents per layer
+    cd /tmp/work && python3 - <<'EOF'
+    import pcbnew
+    b=pcbnew.LoadBoard('/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pcb')
+    for z in b.Zones():
+        if z.GetIsRuleArea(): continue
+        o=z.Outline()
+        for h in range(o.HoleCount(0)):
+            hp=o.CHole(0,h)
+            xs=[hp.CPoint(i).x/1e6 for i in range(hp.PointCount())]; ys=[hp.CPoint(i).y/1e6 for i in range(hp.PointCount())]
+            print(z.GetNetname(), [pcbnew.LayerName(l) for l in z.GetLayerSet().Seq()][0], f"hole {h}: x[{min(xs):.2f},{max(xs):.2f}] y[{min(ys):.2f},{max(ys):.2f}] npts {hp.PointCount()}")
+    EOF
+    cd /tmp/work && python3 /home/workdir/scripts/render.py routed.kicad_pcb l1 90 128 118 160 In1 In2 >/dev/null
+
+== STEP 26: Read  /tmp/work/l1/In1_crop.png
+    {
+      "file_path": "/tmp/work/l1/In1_crop.png"
+    }
+   -- result
+    GND F.Cu hole 0: x[92.15,113.84] y[133.23,146.99] npts 472
+    GND F.Cu hole 1: x[102.93,113.46] y[113.36,121.72] npts 188
+    GND F.Cu hole 2: x[113.79,115.06] y[91.95,96.96] npts 4
+    GND B.Cu hole 0: x[91.82,95.50] y[150.24,153.80] npts 11
+    GND B.Cu hole 1: x[106.68,107.57] y[142.11,143.51] npts 4
+    GND B.Cu hole 2: x[106.71,107.72] y[141.03,141.41] npts 4
+    GND B.Cu hole 3: x[103.15,106.60] y[130.45,137.72] npts 97
+    GND B.Cu hole 4: x[112.39,113.97] y[136.02,136.78] npts 4
+    GND B.Cu hole 5: x[104.04,111.68] y[114.62,120.45] npts 177
+    GND B.Cu hole 6: x[113.79,115.06] y[91.95,96.96] npts 4
+    GND In1.Cu hole 0: x[94.74,113.03] y[113.28,145.16] npts 717
+    GND In1.Cu hole 1: x[106.49,111.25] y[113.28,121.54] npts 90
+    GND In1.Cu hole 2: x[113.79,115.06] y[91.95,96.96] npts 4
+    +3.3V In2.Cu hole 0: x[106.55,111.38] y[113.54,120.52] npts 36
+    +3.3V In2.Cu hole 1: x[113.79,115.06] y[91.95,96.96] npts 4
+    Shell cwd was reset to /home/workdir
+   -- result
+    [image]
+
+== MODEL THINKS
+    In1.Cu, a large GND cutout spanning x 94.7–113.0 and y 113.3–145.2 leaves U4, the terminations and the top of the pair routing with no GND reference beneath them. I'm checking how the file stores these cutouts.
+    
+
+== STEP 27: Bash  Show zone polygon block structure
+    cd /home/workdir/project && awk 'NR>=4580 && NR<=7000' ESP32-PoE_Rev_M2.kicad_pcb | grep -n -E "^\t\(zone|^\t\t\(polygon|^\t\t\t\(pts|^\t\t\(filled_polygon|^\t\t\(layer|^\t\t\(net |keepout" | head -60
+   -- result
+    1:	(zone
+    2:		(net "GND")
+    3:		(layer "F.Cu")
+    16:		(polygon
+    17:			(pts
+    26:		(polygon
+    27:			(pts
+    148:		(polygon
+    149:			(pts
+    199:		(polygon
+    200:			(pts
+    204:		(filled_polygon
+    206:			(pts
+    549:	(zone
+    550:		(layers "F.Cu" "B.Cu" "In1.Cu" "In2.Cu")
+    557:		(keepout
+    573:		(polygon
+    574:			(pts
+    580:	(zone
+    581:		(layers "F.Cu" "B.Cu" "In1.Cu" "In2.Cu")
+    588:		(keepout
+    604:		(polygon
+    605:			(pts
+    610:	(zone
+    611:		(layers "F.Cu" "In1.Cu" "In2.Cu")
+    618:		(keepout
+    634:		(polygon
+    635:			(pts
+    640:	(zone
+    641:		(layer "B.Cu")
+    648:		(keepout
+    664:		(polygon
+    665:			(pts
+    672:	(zone
+    673:		(layer "B.Cu")
+    680:		(keepout
+    696:		(polygon
+    697:			(pts
+    702:	(zone
+    703:		(net "GND")
+    ... (20 more lines; use --full)
+
+== MODEL THINKS
+    These cutouts appear to be from the PoE isolation area, which this board doesn't have, but U4, its decoupling caps and the top pair ends still sit over a gap in the GND plane. I'm mapping where the planes are solid near the connector so I can move the PHY circuit onto solid GND.
+    
+
+== STEP 28: Bash  ASCII map of solid plane coverage near connector
+    cd /tmp/work && python3 - <<'EOF'
+    import pcbnew
+    b=pcbnew.LoadBoard('/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pcb')
+    zs={}
+    for z in b.Zones():
+        if z.GetIsRuleArea(): continue
+        l=pcbnew.LayerName(z.GetLayerSet().Seq()[0]); zs[l]=z.Outline()
+    xs=[90.25+0.5*i for i in range(56)]
+    print("legend: '#'=In1 GND & F.Cu GND outline both, 'i'=In1 only, 'f'=F only, '.'=neither ; B=B.Cu hole marked lowercase? (separate map)")
+    print("      "+"".join(str(int(x)%10) if abs(x-int(x)-0.25)<0.01 else ' ' for x in xs))
+    for k in range(0,60):
+        y=126.25+0.5*k
+        row=""
+        for x in xs:
+            p=pcbnew.VECTOR2I(pcbnew.FromMM(x),pcbnew.FromMM(y))
+            i=zs['In1.Cu'].Contains(p); f=zs['F.Cu'].Contains(p); bb=zs['B.Cu'].Contains(p)
+            c = '#' if (i and f) else ('i' if i else ('f' if f else '.'))
+            if i and f and not bb: c='b'
+            row+=c
+        print(f"{y:6.2f}"+row)
+    EOF
+   -- result
+    legend: '#'=In1 GND & F.Cu GND outline both, 'i'=In1 only, 'f'=F only, '.'=neither ; B=B.Cu hole marked lowercase? (separate map)
+          0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 
+    126.25#############ffffffffffffffffffffffffffff###############
+    126.75#############ffffffffffffffffffffffffffff###############
+    127.25#############ffffffffffffffffffffffffffff###############
+    127.75#############ffffffffffffffffffffffffffff###############
+    128.25#############fffffffffffffffffffffffffffff##############
+    128.75#############ffffffffffffffffffffffffffffff#############
+    129.25#############ffffffffffffffffffffffffffffff#############
+    129.75#############fffffffffffffffffffffffffffffff############
+    130.25#############fffffffffffffffffffffffffffffff############
+    130.75#############ffffffffffffffffffffffffffffff#############
+    131.25##############ffffffffffffffffffffffffffff##############
+    131.75##############fffffffffffffffffffffffffff###############
+    132.25#############fffffffffffffffffffffffffff####f###########
+    132.75#############ffffffffffffffffffffffffffff##ff###########
+    133.25#############ffffffffffffffffffffffffffff.fff###########
+    133.75#############ffffffffffffffffffffffffffff..ff###########
+    134.25#############fffffffffffffffffffffffffffff....i#########
+    134.75#############ffffffffffffffffffffffffffffff..iii########
+    135.25#############fffffffffffffffffffffff....ffff..i#########
+    135.75#############fffffffffffffffffffffff.....f....##########
+    136.25#############fffffffffffffffffffffff..........bb########
+    136.75#############ffffffffffffffffffffff...........bb########
+    137.25##############ffffffffffffffffffff............##########
+    137.75############fffffffffffffffffffff.............##########
+    138.25###########fffffffffffffffffffffff............##########
+    138.75##########fffffffffffffffffffffffff...........##########
+    139.25#########ffffff..fffffffffffffffff............##########
+    139.75#########ffff.....ffffffffffffff..............##########
+    140.25#########ffff......ffffffff..................f##########
+    140.75#########.fff.....fffffffff.................ff##########
+    141.25########i........ffffffffff................ff###########
+    141.75######iii.........ffffffff................ff############
+    142.25#####iiii...........f....................ff#############
+    142.75####iiiii................................###############
+    143.25####iiiii.....ff.........................###############
+    143.75#####iiii.....ffff.......................###############
+    144.25#####iiiii....ffff.......................###############
+    144.75######iiiii..fffff......##.i#............###############
+    ... (23 more lines; use --full)
+
+== MODEL THINKS
+    I'm moving the PHY circuit onto solid GND, with U4 in the lower right facing west and its pairs running east into pins 28–31. Next I'll place the TVS diodes, terminations, and passives around it.
+    
+
+== STEP 29: Bash  Re-place parts on solid-GND region and print pads
+    cd /home/workdir/scripts && python3 - <<'EOF'
+    import re
+    s=open('place.py').read()
+    new='''P = {
+     "U4":   (114.3, 146.35, 0),
+     "TVS1": (103.19, 151.0, 90),
+     "TVS2": (106.3, 146.608, 270),
+     "TVS3": (106.3, 149.192, 90),
+     "R12":  (109.4, 145.592, 270),
+     "R13":  (107.5, 147.624, 90),
+     "R10":  (109.0, 148.176, 270),
+     "R11":  (108.4, 150.208, 90),
+     "R26":  (111.4, 150.1, 270),
+     "C16":  (113.35, 149.75, 0),
+     "C15":  (110.0, 144.2, 0),
+     "C11":  (106.7, 153.0, 180),
+     "L1":   (116.0, 152.4, 180),
+     "C13":  (113.6, 151.9, 90),
+     "C2":   (96.6, 161.946, 0),
+    }'''
+    s=re.sub(r'P = \{.*?\n\}', new, s, flags=re.S)
+    open('place.py','w').write(s)
+    EOF
+    python3 /home/workdir/scripts/place.py /tmp/work/original.kicad_pcb /tmp/work/placed2.kicad_pcb | grep -v LAN_CON1
+   -- result
+    C15.2   GND                      (110.508,144.200) x[110.258,110.758] y[143.925,144.475]
+    C16.2   GND                      (113.858,149.750) x[113.608,114.108] y[149.475,150.025]
+    L1.1   +3.3VLAN                 (117.016,152.400) x[116.254,117.778] y[151.765,153.035]
+    R13.2   /TD+                     (107.500,147.116) x[107.225,107.775] y[146.866,147.366]
+    C2.1   GND                      (94.822,161.946) x[94.314,95.330] y[161.057,162.835]
+    R10.2   /RD-                     (109.000,148.684) x[108.725,109.275] y[148.434,148.934]
+    C11.2   GND                      (106.192,153.000) x[105.942,106.442] y[152.725,153.275]
+    R12.2   /TD-                     (109.400,146.100) x[109.125,109.675] y[145.850,146.350]
+    R11.2   /RD+                     (108.400,149.700) x[108.125,108.675] y[149.450,149.950]
+    TVS2.1   /TD-                     (106.300,146.100) x[106.025,106.575] y[145.850,146.350]
+    TVS2.2   /TD+                     (106.300,147.116) x[106.025,106.575] y[146.866,147.366]
+    TVS3.1   /RD+                     (106.300,149.700) x[106.025,106.575] y[149.450,149.950]
+    TVS3.2   /RD-                     (106.300,148.684) x[106.025,106.575] y[148.434,148.934]
+    TVS1.1   /RD+                     (104.140,149.700) x[103.865,104.415] y[149.100,150.300]
+    TVS1.2   GND                      (103.190,149.700) x[102.915,103.465] y[149.100,150.300]
+    TVS1.3   /TD+                     (102.240,149.700) x[101.965,102.515] y[149.100,150.300]
+    TVS1.4   /TD-                     (102.240,152.300) x[101.965,102.515] y[151.700,152.900]
+    TVS1.5   /RD-                     (104.140,152.300) x[103.865,104.415] y[151.700,152.900]
+    U4.12  +3.3VLAN                 (116.750,146.600) x[116.350,117.150] y[146.475,146.725]
+    U4.24  GND                      (112.550,143.900) x[112.425,112.675] y[143.500,144.300]
+    U4.25  GND                      (111.850,144.600) x[111.450,112.250] y[144.475,144.725]
+    U4.28  /TD-                     (111.850,146.100) x[111.450,112.250] y[145.975,146.225]
+    U4.29  /TD+                     (111.850,146.600) x[111.450,112.250] y[146.475,146.725]
+    U4.30  /RD-                     (111.850,147.100) x[111.450,112.250] y[146.975,147.225]
+    U4.31  /RD+                     (111.850,147.600) x[111.450,112.250] y[147.475,147.725]
+    U4.32  Net-(U4-RBIAS)           (111.850,148.100) x[111.450,112.250] y[147.975,148.225]
+    R26.1   Net-(U4-RBIAS)           (111.400,149.592) x[111.125,111.675] y[149.342,149.842]
+    R26.2   GND                      (111.400,150.608) x[111.125,111.675] y[150.358,150.858]
+    C13.2   GND                      (113.600,151.011) x[113.092,114.108] y[150.503,151.519]
+
+== MODEL SAYS
+    Pad positions match the plan (the grep also hid the RCT lines, since that net name contains "LAN_CON1"). Now the new routing:
+
+== STEP 30: Bash  Route new placement, run DRC
+    python3 - <<'EOF'
+    s=open('route.py').read()
+    head=s[:s.index('S = 0.2')]
+    tail=s[s.index('filler = '):]
+    body='''S = 0.2   # differential lane width
+    # ================= connector exits & TVS1 (vertical section) =================
+    # TD- : around the left of connector pin 1, taps TVS1.4, then east to U4.28
+    trk("/TD-", S, [(103.886,158.346),(101.859,158.346),(101.224,157.711),(101.224,146.735),
+                    (101.859,146.1),(111.85,146.1)])
+    trk("/TD-", S, [(101.224,152.3),(102.24,152.3)])
+    # TD+ : up through the TVS1 channel into TVS1.3, then east to U4.29
+    trk("/TD+", S, [(102.616,155.806),(102.616,153.95),(102.9,153.666),(102.9,150.94),
+                    (102.24,150.28),(102.24,149.7)])
+    trk("/TD+", S, [(102.24,149.7),(102.24,147.616),(102.74,147.116),(110.284,147.116),
+                    (110.8,146.6),(111.85,146.6)])
+    # RD- : between connector rows to the slot left of pin 3, TVS1.5, B.Cu hop, east to U4.30
+    trk("/RD-", S, [(108.966,158.346),(107.696,157.076),(104.521,157.076),(103.886,156.441),(103.886,153.6)])
+    trk("/RD-", S, [(103.886,153.6),(104.14,153.346),(104.14,152.3)])
+    trk("/RD-", S, [(103.886,153.6),(104.14,153.346),(104.14,148.3)], B)
+    trk("/RD-", S, [(104.14,148.3),(104.524,148.684),(109.416,148.684),(111.0,147.1),(111.85,147.1)])
+    via("/RD-", 103.886, 153.6); via("/RD-", 104.14, 148.3)
+    # RD+ : straight up from pin 3, T at TVS1.1 level, east to U4.31
+    trk("/RD+", S, [(105.156,155.806),(105.156,149.7)])
+    trk("/RD+", S, [(105.156,149.7),(104.14,149.7)])
+    trk("/RD+", S, [(105.156,149.7),(109.1,149.7),(111.2,147.6),(111.85,147.6)])
+    # ================= RBIAS =================
+    trk(BIAS, S, [(111.85,148.1),(111.6,148.35),(111.6,149.4),(111.4,149.592)])
+    # ================= +3.3VLAN : U4.12 along right edge to L1.1 =================
+    trk(V33, 0.25, [(116.75,146.6),(117.55,146.6),(117.55,152.0)])
+    # ================= RCT =================
+    # top group: U4.27 -> R12.1 <- C15.1 ; via to B.Cu
+    trk(RCT, 0.25, [(111.85,145.6),(109.916,145.6),(109.4,145.084)])
+    trk(RCT, 0.3, [(109.492,144.2),(109.4,144.292),(109.4,145.084)])
+    trk(RCT, 0.3, [(109.4,145.084),(108.4,145.084)])
+    via(RCT, 108.4, 145.084)
+    # middle: R13.1 / R10.1 -> via
+    trk(RCT, 0.3, [(107.5,148.132),(107.732,147.9),(108.25,147.9),(108.768,147.9),(109.0,147.668)])
+    via(RCT, 108.25, 147.9)
+    # B.Cu rail: top via -> middle via -> connector pin 5
+    trk(RCT, 0.3, [(108.4,145.084),(108.4,147.75),(108.25,147.9),(107.696,148.454),(107.696,155.806)], B)
+    trk(RCT, 0.3, [(106.426,158.346),(107.696,155.806)], B)      # P4 -> P5
+    # bottom group (F.Cu): P5 -> trunk -> R11.1, U4.1/C16.1, C13.1, L1.2 ; C11.1
+    trk(RCT, 0.4, [(107.696,155.806),(107.696,152.4),(114.984,152.4)])
+    trk(RCT, 0.3, [(107.208,153.0),(107.696,153.0)])
+    trk(RCT, 0.3, [(108.4,150.716),(108.4,152.4)])
+    trk(RCT, 0.25, [(112.55,148.8),(112.55,149.75)])
+    trk(RCT, 0.3, [(112.55,149.75),(112.842,149.75)])
+    trk(RCT, 0.3, [(112.55,149.75),(112.55,152.4)])
+    # ================= GND =================
+    trk("GND", 0.3, [(103.19,149.7),(103.19,148.4)]); via("GND", 103.19, 148.4)          # TVS1.2
+    trk("GND", 0.25, [(110.508,144.2),(110.908,144.6),(112.6,144.6)])                     # C15.2 -> U4.25 -> EP
+    trk("GND", 0.25, [(112.55,143.9),(112.55,144.7)])                                     # U4.24 -> EP
+    trk("GND", 0.3, [(111.4,150.608),(110.4,150.608)]); via("GND", 110.4, 150.608)         # R26.2
+    trk("GND", 0.3, [(113.858,149.75),(114.85,150.6)]); trk("GND", 0.3, [(113.6,151.011),(114.85,150.6)])
+    via("GND", 114.85, 150.6)                                                             # C16.2, C13.2
+    trk("GND", 0.3, [(106.192,153.0),(106.192,152.1)]); via("GND", 106.192, 152.1)        # C11.2
+    trk("GND", 0.4, [(111.506,158.346),(110.236,155.806),(110.236,153.3)]); via("GND", 110.236, 153.3)  # P8,P7
+    trk("GND", 0.4, [(94.822,161.946),(93.5,161.946)]); via("GND", 93.5, 161.946)         # C2.1
+    # ================= Shield =================
+    trk(SHD, 0.5, [(98.378,161.946),(100.531,161.946)])
+    trk(SHD, 0.5, [(100.531,161.946),(116.131,161.946)], B)
+    
+    '''
+    open('route2.py','w').write(head+body+tail)
+    EOF
+    cd /tmp/work && python3 /home/workdir/scripts/route2.py placed2.kicad_pcb routed2.kicad_pcb && cp routed.kicad_pro routed2.kicad_pro && kicad-cli pcb drc -o drc/r2.rpt routed2.kicad_pcb >/dev/null 2>&1; grep -E "^\[" drc/r2.rpt | sed 's/:.*//' | sort | uniq -c; grep -A3 -E "^\[(clearance|unconnected|shorting|hole|track|starved|solder|copper_edge|items_not)" drc/r2.rpt | head -60
+   -- result
+    tracks: 72 vias: 10
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+         10 [silk_over_copper]
+          1 [starved_thermal]
+    [starved_thermal]: Thermal relief connection to zone incomplete (layer F.Cu; zone min spoke count 2; actual 1)
+        Local override; error
+        @(118.1500 mm, 90.2964 mm): Zone [GND] on F.Cu, priority 1
+        @(110.5080 mm, 144.2000 mm): Pad 2 [GND] of C15 on F.Cu
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    One DRC error remains: C15's GND pad sits on an F.Cu cutout edge, so the pour gives it only 1 thermal spoke where 2 are required. I'm shifting C15 left, clear of the pour edge, then re-rendering.
+    
+
+== STEP 31: Bash  Move C15, reroute, DRC, render
+    cd /home/workdir/scripts && sed -i 's/ "C15":  (110.0, 144.2, 0),/ "C15":  (109.3, 144.0, 0),/' place.py && python3 - <<'EOF'
+    s=open('route2.py').read()
+    s=s.replace('trk(RCT, 0.3, [(109.492,144.2),(109.4,144.292),(109.4,145.084)])',
+                'trk(RCT, 0.3, [(108.792,144.0),(108.4,144.392),(108.4,145.084)])')
+    s=s.replace('trk("GND", 0.25, [(110.508,144.2),(110.908,144.6),(112.6,144.6)])',
+                'trk("GND", 0.25, [(109.808,144.0),(110.408,144.6),(112.6,144.6)])')
+    open('route2.py','w').write(s)
+    EOF
+    grep -n "C15" place.py route2.py; cd /tmp/work && python3 /home/workdir/scripts/place.py original.kicad_pcb placed2.kicad_pcb >/dev/null && python3 /home/workdir/scripts/route2.py placed2.kicad_pcb routed2.kicad_pcb && kicad-cli pcb drc -o drc/r2.rpt routed2.kicad_pcb >/dev/null 2>&1; grep -E "^\[" drc/r2.rpt | sed 's/:.*//' | sort | uniq -c; python3 /home/workdir/scripts/render.py routed2.kicad_pcb l2 99 141 118.15 160 F B In1 >/dev/null
+
+== STEP 32: Read  /tmp/work/l2/F_crop.png
+    {
+      "file_path": "/tmp/work/l2/F_crop.png"
+    }
+   -- result
+    route2.py:52:# top group: U4.27 -> R12.1 <- C15.1 ; via to B.Cu
+    route2.py:72:trk("GND", 0.25, [(109.808,144.0),(110.408,144.6),(112.6,144.6)])                     # C15.2 -> U4.25 -> EP
+    place.py:16: "C15":  (109.3, 144.0, 0),
+    tracks: 72 vias: 10
+          3 [copper_edge_clearance]
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+          2 [silk_edge_clearance]
+         10 [silk_over_copper]
+         11 [silk_overlap]
+         14 [text_height]
+    Shell cwd was reset to /home/workdir
+   -- result
+    [image]
+
+== MODEL THINKS
+    DRC is now flagging categories the project doesn't use, which suggests routed2.kicad_pro was overwritten on save, so I'm checking that file before trusting the routing results.
+    
+
+== STEP 33: Bash  Check whether project file was overwritten
+    cd /tmp/work && ls -la *.kicad_pro; diff <(python3 -c "import json;print(json.dumps(json.load(open('routed2.kicad_pro'))['board']['design_settings']['rules'],indent=0))") <(python3 -c "import json;print(json.dumps(json.load(open('/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro'))['board']['design_settings']['rules'],indent=0))") | head; cmp routed2.kicad_pro /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro && echo same
+   -- result
+    Exit code 1
+    -rw-r--r-- 1 kicad kicad  9689 Dec 10 09:55 placed.kicad_pro
+    -rw-r--r-- 1 kicad kicad  9690 Dec 10 10:10 placed2.kicad_pro
+    -rw-r--r-- 1 kicad kicad 15282 Dec 10 09:57 routed.kicad_pro
+    -rw-r--r-- 1 kicad kicad  9834 Dec 10 10:11 routed2.kicad_pro
+    3c3
+    < "min_clearance": 0.0,
+    ---
+    > "min_clearance": 0.1524,
+    5c5
+    < "min_copper_edge_clearance": 0.5,
+    ---
+    > "min_copper_edge_clearance": 0.254,
+    7,10c7,10
+    < "min_hole_clearance": 0.25,
+    routed2.kicad_pro /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro differ: byte 842, line 25
+
+== MODEL THINKS
+    The last DRC ran on default rules because pcbnew wrote a fresh project file when no matching one existed. I'm now working on a board copy that has the real project file beside it, so the rules come from the project.
+    
+
+== STEP 34: Bash  Set up working copy with project rules and rebuild
+    cd /tmp/work && rm -rf w && mkdir w && cp original.kicad_pcb w/board.kicad_pcb && cp /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro w/board.kicad_pro && cp w/board.kicad_pro w/board.kicad_pro.orig && cat > /home/workdir/scripts/build.sh <<'EOF'
+    #!/bin/bash
+    # rebuild working board from original + project rules, place, route, fill, DRC
+    set -e
+    W=/tmp/work/w
+    cp /tmp/work/original.kicad_pcb $W/board.kicad_pcb
+    cp /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro $W/board.kicad_pro
+    python3 /home/workdir/scripts/place.py $W/board.kicad_pcb $W/board.kicad_pcb > /dev/null
+    python3 /home/workdir/scripts/route2.py $W/board.kicad_pcb $W/board.kicad_pcb
+    [ -f /home/workdir/scripts/silk.py ] && python3 /home/workdir/scripts/silk.py $W/board.kicad_pcb
+    kicad-cli pcb drc --refill-zones -o $W/drc.rpt $W/board.kicad_pcb > /dev/null 2>&1 || true
+    grep -E "^\[" $W/drc.rpt | sed 's/:.*//' | sort | uniq -c
+    EOF
+    chmod +x /home/workdir/scripts/build.sh && /home/workdir/scripts/build.sh && diff <(python3 -c "import json;d=json.load(open('w/board.kicad_pro'));print(json.dumps(d['board']['design_settings'],sort_keys=True,indent=0))") <(python3 -c "import json;d=json.load(open('/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro'));print(json.dumps(d['board']['design_settings'],sort_keys=True,indent=0))") && echo "design settings identical"
+   -- result
+    tracks: 72 vias: 10
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+         10 [silk_over_copper]
+    design settings identical
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    The DRC run is clean under the project rules; the remaining warnings are the +3.3V plane island, library paths, and silkscreen overlap, which I'll fix next. I'm checking B.Cu and In1.Cu under the new layout now.
+    
+
+== STEP 35: Bash  Render B.Cu and In1.Cu side by side
+    cd /tmp/work && python3 /home/workdir/scripts/render.py w/board.kicad_pcb l3 99 141 118.15 160 B In1 >/dev/null && python3 -c "
+    from PIL import Image
+    a=Image.open('/tmp/work/l3/B_crop.png'); b=Image.open('/tmp/work/l3/In1_crop.png')
+    w=a.size[0]//2; h=a.size[1]//2
+    c=Image.new('RGB',(w*2+20,h),'white'); c.paste(a.resize((w,h)),(0,0)); c.paste(b.resize((w,h)),(w+20,0)); c.save('/tmp/work/l3/B_In1.png')"
+
+== STEP 36: Read  /tmp/work/l3/B_In1.png
+    {
+      "file_path": "/tmp/work/l3/B_In1.png"
+    }
+   -- result
+    Shell cwd was reset to /home/workdir
+   -- result
+    [image]
+
+== MODEL SAYS
+    In1.Cu is now solid under U4, the exposed pad's vias and the pair routing. On B.Cu only the RD− hop and the short RCT rail cut the pour.
+    
+    Now the silkscreen. Let me see what currently overlaps.
+
+== STEP 37: Bash  List silkscreen-over-pad conflicts
+    cd /tmp/work/w && grep -A3 "silk_over_copper" drc.rpt | grep "@" | paste - - | sed 's/  */ /g'
+   -- result
+     @(113.0960 mm, 149.3055 mm): Segment of C16 on F.Silkscreen	 @(113.5500 mm, 148.8000 mm): Pad 3 [<no net>] of U4 on F.Cu
+     @(113.0960 mm, 149.3055 mm): Segment of C16 on F.Silkscreen	 @(113.0500 mm, 148.8000 mm): Pad 2 [<no net>] of U4 on F.Cu
+     @(111.4019 mm, 149.2481 mm): Circle of U4 on F.Silkscreen	 @(111.4000 mm, 149.5920 mm): Pad 1 [Net-(U4-RBIAS)] of R26 on F.Cu
+     @(108.1110 mm, 149.5730 mm): Reference field of R10	 @(108.4000 mm, 149.7000 mm): Pad 2 [/RD+] of R11 on F.Cu
+     @(107.0810 mm, 154.7780 mm): Reference field of C11	 @(107.6960 mm, 155.8060 mm): PTH pad 5 [Net-(LAN_CON1-RCT)] of LAN_CON1
+     @(107.2460 mm, 146.2270 mm): Reference field of R13	 @(106.3000 mm, 146.1000 mm): Pad 1 [/TD-] of TVS2 on F.Cu
+     @(104.5220 mm, 150.1826 mm): Reference field of TVS3	 @(104.1400 mm, 149.7000 mm): Pad 1 [/RD+] of TVS1 on F.Cu
+     @(104.5220 mm, 150.1826 mm): Reference field of TVS3	 @(103.1900 mm, 149.7000 mm): Pad 2 [GND] of TVS1 on F.Cu
+     @(115.3018 mm, 151.8492 mm): Reference field of C13	 @(114.9840 mm, 152.4000 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+     @(114.3620 mm, 152.4080 mm): Segment of C13 on F.Silkscreen	 @(114.9840 mm, 152.4000 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    Two footprint outlines collide, so I'm moving L1, C13, C16 and R26 in the lower-right cluster, then placing the reference labels with a script.
+    
+
+== STEP 38: Bash  Rearrange lower-right cluster in scripts
+    cd /home/workdir/scripts && python3 - <<'EOF'
+    s=open('place.py').read()
+    s=s.replace('"R26":  (111.4, 150.1, 270)','"R26":  (111.4, 150.4, 270)')
+    s=s.replace('"C16":  (113.35, 149.75, 0)','"C16":  (113.35, 150.0, 0)')
+    s=s.replace('"L1":   (116.0, 152.4, 180)','"L1":   (117.0, 151.2, 270)')
+    s=s.replace('"C13":  (113.6, 151.9, 90)','"C13":  (115.5, 151.5, 90)')
+    open('place.py','w').write(s)
+    r=open('route2.py').read()
+    r=r.replace('trk(BIAS, S, [(111.85,148.1),(111.6,148.35),(111.6,149.4),(111.4,149.592)])',
+                'trk(BIAS, S, [(111.85,148.1),(111.6,148.35),(111.6,149.692),(111.4,149.892)])')
+    r=r.replace('trk(V33, 0.25, [(116.75,146.6),(117.55,146.6),(117.55,152.0)])',
+                'trk(V33, 0.25, [(116.75,146.6),(117.55,146.6),(117.55,150.184)])')
+    r=r.replace('trk(RCT, 0.4, [(107.696,155.806),(107.696,152.4),(114.984,152.4)])',
+                'trk(RCT, 0.4, [(107.696,155.806),(107.696,152.4),(116.816,152.4),(117.0,152.216)])')
+    r=r.replace('trk(RCT, 0.3, [(112.55,149.75),(112.842,149.75)])\ntrk(RCT, 0.3, [(112.55,149.75),(112.55,152.4)])',
+                'trk(RCT, 0.3, [(112.55,150.0),(112.842,150.0)])\ntrk(RCT, 0.3, [(112.55,149.75),(112.55,152.4)])')
+    r=r.replace('trk("GND", 0.3, [(111.4,150.608),(110.4,150.608)]); via("GND", 110.4, 150.608)',
+                'trk("GND", 0.3, [(111.4,150.908),(110.4,150.908)]); via("GND", 110.4, 150.908)')
+    r=r.replace('trk("GND", 0.3, [(113.858,149.75),(114.85,150.6)]); trk("GND", 0.3, [(113.6,151.011),(114.85,150.6)])\nvia("GND", 114.85, 150.6)',
+                'trk("GND", 0.3, [(113.858,150.0),(114.45,150.592),(114.45,151.2)]); trk("GND", 0.3, [(115.5,150.611),(114.911,151.2),(114.45,151.2)])\nvia("GND", 114.45, 151.2)')
+    open('route2.py','w').write(r)
+    EOF
+    grep -n "BIAS, S\|V33\|116.816\|112.842\|110.4, 150\|114.45" route2.py
+   -- result
+    7:RCT, SHD, BIAS, V33 = "Net-(LAN_CON1-RCT)", "Net-(LAN_CON1-Shield)", "Net-(U4-RBIAS)", "+3.3VLAN"
+    48:trk(BIAS, S, [(111.85,148.1),(111.6,148.35),(111.6,149.692),(111.4,149.892)])
+    50:trk(V33, 0.25, [(116.75,146.6),(117.55,146.6),(117.55,150.184)])
+    64:trk(RCT, 0.4, [(107.696,155.806),(107.696,152.4),(116.816,152.4),(117.0,152.216)])
+    68:trk(RCT, 0.3, [(112.55,150.0),(112.842,150.0)])
+    74:trk("GND", 0.3, [(111.4,150.908),(110.4,150.908)]); via("GND", 110.4, 150.908)         # R26.2
+    75:trk("GND", 0.3, [(113.858,150.0),(114.45,150.592),(114.45,151.2)]); trk("GND", 0.3, [(115.5,150.611),(114.911,151.2),(114.45,151.2)])
+    76:via("GND", 114.45, 151.2)                                                             # C16.2, C13.2
+
+== STEP 39: Bash  Print pad positions for moved parts
+    cp /tmp/work/original.kicad_pcb /tmp/work/p.kicad_pcb && cp /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro /tmp/work/p.kicad_pro && python3 place.py /tmp/work/p.kicad_pcb /tmp/work/p.kicad_pcb | grep -E "^(L1|C13|C16|R26)" | head -30
+   -- result
+    C16.1   Net-(LAN_CON1-RCT)       (112.842,150.000) x[112.592,113.092] y[149.725,150.275]
+    C16.2   GND                      (113.858,150.000) x[113.608,114.108] y[149.725,150.275]
+    L1.1   +3.3VLAN                 (117.000,150.184) x[116.365,117.635] y[149.422,150.946]
+    L1.2   Net-(LAN_CON1-RCT)       (117.000,152.216) x[116.365,117.635] y[151.454,152.978]
+    R26.1   Net-(U4-RBIAS)           (111.400,149.892) x[111.125,111.675] y[149.642,150.142]
+    R26.2   GND                      (111.400,150.908) x[111.125,111.675] y[150.658,151.158]
+    C13.1   Net-(LAN_CON1-RCT)       (115.500,152.389) x[114.992,116.008] y[151.881,152.897]
+    C13.2   GND                      (115.500,150.611) x[114.992,116.008] y[150.103,151.119]
+
+== STEP 40: Bash  Check outline and rebuild with DRC
+    grep -n "gr_rect\|gr_line\|gr_arc" /tmp/work/original.kicad_pcb | head; bash build.sh
+   -- result
+    4500:	(gr_line
+    4510:	(gr_line
+    4520:	(gr_line
+    4530:	(gr_line
+    4540:	(gr_line
+    4550:	(gr_line
+    4560:	(gr_line
+    4570:	(gr_line
+    tracks: 75 vias: 10
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+         11 [silk_over_copper]
+          1 [starved_thermal]
+
+== STEP 41: Bash  Show starved thermal and silk issues
+    cd /tmp/work/w && grep -A4 "starved_thermal" drc.rpt; grep -A3 "silk_over_copper" drc.rpt | grep -v "^--" | paste - - - - 
+   -- result
+    [starved_thermal]: Thermal relief connection to zone incomplete (layer F.Cu; zone min spoke count 2; actual 1)
+        Local override; error
+        @(118.1500 mm, 90.2964 mm): Zone [GND] on F.Cu, priority 1
+        @(113.8580 mm, 150.0000 mm): Pad 2 [GND] of C16 on F.Cu
+    [isolated_copper]: Isolated copper fill
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(115.7300 mm, 149.9300 mm): Reference field of L1	    @(115.5000 mm, 150.6110 mm): Pad 2 [GND] of C13 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(116.1110 mm, 150.7682 mm): Segment of L1 on F.Silkscreen	    @(115.5000 mm, 150.6110 mm): Pad 2 [GND] of C13 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(117.2018 mm, 151.4492 mm): Reference field of C13	    @(117.0000 mm, 150.1840 mm): Pad 1 [+3.3VLAN] of L1 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(116.2620 mm, 152.0080 mm): Segment of C13 on F.Silkscreen	    @(117.0000 mm, 150.1840 mm): Pad 1 [+3.3VLAN] of L1 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(116.2620 mm, 152.0080 mm): Segment of C13 on F.Silkscreen	    @(117.0000 mm, 152.2160 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(117.2018 mm, 151.4492 mm): Reference field of C13	    @(117.0000 mm, 152.2160 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(108.1110 mm, 149.5730 mm): Reference field of R10	    @(108.4000 mm, 149.7000 mm): Pad 2 [/RD+] of R11 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(107.0810 mm, 154.7780 mm): Reference field of C11	    @(107.6960 mm, 155.8060 mm): PTH pad 5 [Net-(LAN_CON1-RCT)] of LAN_CON1
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(107.2460 mm, 146.2270 mm): Reference field of R13	    @(106.3000 mm, 146.1000 mm): Pad 1 [/TD-] of TVS2 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(104.5220 mm, 150.1826 mm): Reference field of TVS3	    @(104.1400 mm, 149.7000 mm): Pad 1 [/RD+] of TVS1 on F.Cu
+    [silk_over_copper]: Silkscreen clipped by solder mask	    Local override; warning	    @(104.5220 mm, 150.1826 mm): Reference field of TVS3	    @(103.1900 mm, 149.7000 mm): Pad 2 [GND] of TVS1 on F.Cu
+    Shell cwd was reset to /home/workdir
+
+== STEP 42: Bash  Inspect U4 bottom pads and zone settings
+    cd /home/workdir/scripts && cat render.py | head -50; python3 -c "
+    import pcbnew
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    for fp in b.GetFootprints():
+      if fp.GetReference()=='U4':
+        for p in fp.Pads():
+          bb=p.GetBoundingBox(); c=p.GetPosition()
+          if c.y>pcbnew.FromMM(148): print(p.GetNumber(), p.GetNetname(), pcbnew.ToMM(c.x),pcbnew.ToMM(c.y), pcbnew.ToMM(bb.GetTop()),pcbnew.ToMM(bb.GetBottom()))
+    for z in b.Zones():
+      print(z.GetNetname(), z.GetLayerName(), pcbnew.ToMM(z.GetLocalClearance() or 0), pcbnew.ToMM(z.GetMinThickness()), pcbnew.ToMM(z.GetThermalReliefGap()), pcbnew.ToMM(z.GetThermalReliefSpokeWidth()), z.GetPadConnection())
+    "
+   -- result
+    import sys, subprocess, os
+    from PIL import Image
+    # usage: render.py board.kicad_pcb outdir x0 y0 x1 y1 [layers...]
+    brd, out, x0, y0, x1, y1 = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:7])
+    os.makedirs(out, exist_ok=True)
+    sets = {"F": "F.Cu,F.SilkS,Edge.Cuts", "B": "B.Cu,Edge.Cuts", "In1": "In1.Cu,Edge.Cuts", "In2": "In2.Cu,Edge.Cuts"}
+    which = sys.argv[7:] or ["F", "B"]
+    for k in which:
+        svg = f"{out}/{k}.svg"
+        subprocess.run(["kicad-cli","pcb","export","svg","--mode-single","--layers",sets[k],"--page-size-mode","2",
+                        "--exclude-drawing-sheet","-o",svg,brd], capture_output=True)
+        subprocess.run(["rsvg-convert","-h","8000","-b","white",svg,"-o",f"{out}/{k}_big.png"])
+        im = Image.open(f"{out}/{k}_big.png"); s = im.size[1]/80.254
+        im.crop((int((x0-90.023)*s), int((y0-90.023)*s), int((x1-90.023)*s), int((y1-90.023)*s))).save(f"{out}/{k}_crop.png")
+        print(f"{out}/{k}_crop.png")
+    1 Net-(LAN_CON1-RCT) 112.55 148.8 148.4 149.2
+    2  113.05 148.8 148.4 149.2
+    3  113.55 148.8 148.4 149.2
+    4  114.05 148.8 148.4 149.2
+    5  114.55 148.8 148.4 149.2
+    6  115.05 148.8 148.4 149.2
+    7  115.55 148.8 148.4 149.2
+    8  116.05 148.8 148.4 149.2
+    9  116.75 148.1 147.975 148.225
+    32 Net-(U4-RBIAS) 111.85 148.1 147.975 148.225
+    GND F.Cu 0.3048 0.254 0.508 1.27 1
+     F.Cu 0.0 0.254 0.508 0.508 1
+     F.Cu 0.0 0.254 0.508 0.508 1
+     F.Cu 0.0 0.254 0.508 1.27 1
+     F.Cu 0.0 0.254 0.508 1.27 1
+     F.Cu 0.0 0.254 0.508 1.27 1
+    GND F.Cu 0.3048 0.254 0.508 1.27 1
+     F.Cu 0.0 0.254 0.508 1.27 1
+     F.Cu 0.0 0.25 0.5 0.5 1
+     F.Cu 0.0 0.254 0.508 0.508 1
+    GND F.Cu 0.254 0.254 0.508 0.508 1
+    +3.3V F.Cu 0.254 0.254 0.508 0.508 1
+
+== STEP 43: Bash  Render F.Cu crop of lower-right cluster
+    python3 render.py /tmp/work/w/board.kicad_pcb /tmp/work/r 108 143 118.5 154 F
+   -- result
+    /tmp/work/r/F_crop.png
+
+== MODEL SAYS
+    Fixing the last DRC error (a thermal-relief issue at C16) and silkscreen overlaps, then I'll copy the board into the project and render it.
+
+== STEP 44: Read  /tmp/work/r/F_crop.png
+    {
+      "file_path": "/tmp/work/r/F_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 45: Bash  List connector pads and board edge
+    python3 -c "
+    import pcbnew
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    fp=b.FindFootprintByReference('LAN_CON1')
+    for p in fp.Pads():
+      c=p.GetPosition(); bb=p.GetBoundingBox()
+      print(p.GetNumber(), p.GetNetname(), round(pcbnew.ToMM(c.x),3), round(pcbnew.ToMM(c.y),3), 'x',round(pcbnew.ToMM(bb.GetLeft()),3),round(pcbnew.ToMM(bb.GetRight()),3),'y',round(pcbnew.ToMM(bb.GetTop()),3),round(pcbnew.ToMM(bb.GetBottom()),3))
+    bb=b.GetBoardEdgesBoundingBox(); print('edge',pcbnew.ToMM(bb.GetLeft()),pcbnew.ToMM(bb.GetTop()),pcbnew.ToMM(bb.GetRight()),pcbnew.ToMM(bb.GetBottom()))
+    cb=fp.GetCourtyard(pcbnew.F_Cu).BBox(); print('court', pcbnew.ToMM(cb.GetLeft()),pcbnew.ToMM(cb.GetTop()),pcbnew.ToMM(cb.GetRight()),pcbnew.ToMM(cb.GetBottom()))
+    "
+   -- result
+      102.616 164.996 x 100.966 104.266 y 163.346 166.646
+      114.046 164.996 x 112.396 115.696 y 163.346 166.646
+    0 Net-(LAN_CON1-Shield) 100.531 161.946 x 99.731 101.331 y 160.446 163.446
+    0 Net-(LAN_CON1-Shield) 116.131 161.946 x 115.331 116.931 y 160.446 163.446
+    1 /TD+ 102.616 155.806 x 101.854 103.378 y 155.044 156.568
+    2 /TD- 103.886 158.346 x 103.124 104.648 y 157.584 159.108
+    3 /RD+ 105.156 155.806 x 104.394 105.918 y 155.044 156.568
+    4 Net-(LAN_CON1-RCT) 106.426 158.346 x 105.664 107.188 y 157.584 159.108
+    5 Net-(LAN_CON1-RCT) 107.696 155.806 x 106.934 108.458 y 155.044 156.568
+    6 /RD- 108.966 158.346 x 108.204 109.728 y 157.584 159.108
+    7 GND 110.236 155.806 x 109.474 110.998 y 155.044 156.568
+    8 GND 111.506 158.346 x 110.744 112.268 y 157.584 159.108
+    9  112.776 155.806 x 112.014 113.538 y 155.044 156.568
+    10  114.046 158.346 x 113.284 114.808 y 157.584 159.108
+    edge 90.023 90.023 118.277 170.277
+    court 0.0 0.0 0.0 0.0
+
+== STEP 46: Bash  List zone outlines and holes
+    python3 -c "
+    import pcbnew
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    for z in b.Zones():
+      o=z.Outline()
+      for h in range(o.HoleCount(0)):
+        c=o.CHole(0,h); bb=c.BBox()
+        print(z.GetNetname(), z.GetLayerName(), 'hole', pcbnew.ToMM(bb.GetLeft()),pcbnew.ToMM(bb.GetTop()),pcbnew.ToMM(bb.GetRight()),pcbnew.ToMM(bb.GetBottom()))
+      bb=o.BBox(); print(z.GetNetname() or '(kz)', z.GetLayerName(), z.GetIsRuleArea(), pcbnew.ToMM(bb.GetLeft()),pcbnew.ToMM(bb.GetTop()),pcbnew.ToMM(bb.GetRight()),pcbnew.ToMM(bb.GetBottom()))
+    "
+   -- result
+    GND F.Cu hole 92.1512 133.225308 113.8423 146.9898
+    GND F.Cu hole 102.930099 113.3607 113.4618 121.7168
+    GND F.Cu hole 113.792 91.948 115.062 96.9645
+    GND F.Cu False 90.15 90.15 118.15 170.15
+    (kz) F.Cu True 99.06 154.305 100.965 169.926
+    (kz) F.Cu True 113.792 91.948 115.062 96.9645
+    (kz) F.Cu True 100.33 154.432 117.729 160.274
+    (kz) F.Cu True 100.33 154.305 117.729 163.449
+    (kz) F.Cu True 106.708438 141.0335 107.724438 141.4145
+    GND F.Cu hole 91.821 150.241 95.504 153.797
+    GND F.Cu hole 106.68 142.113 107.569 143.51
+    GND F.Cu hole 106.708438 141.0335 107.724438 141.4145
+    GND F.Cu hole 103.1499 130.450001 106.6033 137.7183
+    GND F.Cu hole 112.395 136.017 113.9698 136.779
+    GND F.Cu hole 104.035538 114.620947 111.6838 120.445082
+    GND F.Cu hole 113.792 91.948 115.062 96.9645
+    GND F.Cu False 90.15 90.15 118.15 170.15
+    (kz) F.Cu True 106.68 142.113 107.569 143.51
+    (kz) F.Cu True 91.821 150.241 95.504 153.797
+    (kz) F.Cu True 112.395 136.017 113.9698 136.779
+    GND F.Cu hole 94.742 113.284 113.03 145.161
+    GND F.Cu hole 106.485291 113.284 111.252 121.539
+    GND F.Cu hole 113.792 91.948 115.062 96.9645
+    GND F.Cu False 90.15 90.15 118.15 170.15
+    +3.3V F.Cu hole 106.553 113.538 111.3785 120.523
+    +3.3V F.Cu hole 113.792 91.948 115.062 96.9645
+    +3.3V F.Cu False 90.15 90.15 118.15 170.15
+
+== STEP 47: Bash  Show rule area constraints
+    python3 -c "
+    import pcbnew
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    for z in b.Zones():
+      if z.GetIsRuleArea():
+        bb=z.Outline().BBox()
+        print([pcbnew.ToMM(v) for v in (bb.GetLeft(),bb.GetTop(),bb.GetRight(),bb.GetBottom())], z.GetLayerSet().CuStack() if hasattr(z.GetLayerSet(),'CuStack') else '', 'tracks',z.GetDoNotAllowTracks(),'vias',z.GetDoNotAllowVias(),'pads',z.GetDoNotAllowPads(),'pour',z.GetDoNotAllowZoneFills(),'fp',z.GetDoNotAllowFootprints(), [pcbnew.LayerName(l) for l in z.GetLayerSet().Seq()])
+    "
+   -- result
+    [99.06, 154.305, 100.965, 169.926] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d770> > tracks False vias False pads False pour True fp False ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu']
+    [113.792, 91.948, 115.062, 96.9645] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d7d0> > tracks False vias False pads False pour True fp False ['F.Cu', 'B.Cu', 'In1.Cu', 'In2.Cu']
+    [100.33, 154.432, 117.729, 160.274] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d860> > tracks False vias False pads False pour True fp False ['F.Cu', 'In1.Cu', 'In2.Cu']
+    [100.33, 154.305, 117.729, 163.449] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d7a0> > tracks False vias False pads False pour True fp False ['B.Cu']
+    [106.708438, 141.0335, 107.724438, 141.4145] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d860> > tracks False vias False pads False pour True fp False ['B.Cu']
+    [106.68, 142.113, 107.569, 143.51] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d770> > tracks False vias False pads False pour True fp False ['B.Cu']
+    [91.821, 150.241, 95.504, 153.797] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d7d0> > tracks False vias False pads False pour True fp False ['B.Cu']
+    [112.395, 136.017, 113.9698, 136.779] <pcbnew.LSEQ; proxy of <Swig Object of type 'LSEQ *' at 0x7fffff29d7a0> > tracks False vias False pads False pour True fp False ['B.Cu']
+
+== STEP 48: Bash  Check reference text sizes and visibility
+    python3 -c "
+    import pcbnew
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    for fp in b.GetFootprints():
+      f=fp.Reference()
+      print(fp.GetReference(), pcbnew.ToMM(f.GetTextWidth()), pcbnew.ToMM(f.GetTextHeight()), pcbnew.ToMM(f.GetTextThickness()), f.GetTextAngleDegrees(), f.IsVisible(), pcbnew.LayerName(f.GetLayer()), fp.Value().IsVisible(), pcbnew.LayerName(fp.Value().GetLayer()))
+    "; grep -n "silk\|text" /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro | head -30
+   -- result
+    C15 0.762 0.762 0.1905 0.0 True F.Silkscreen True F.Fab
+    C16 0.762 0.762 0.1905 90.0 True F.Silkscreen True F.Fab
+    L1 0.762 0.762 0.1905 90.0 True F.Silkscreen True F.Fab
+    R13 0.635 0.635 0.15875 180.0 True F.Silkscreen True F.Fab
+    LAN_CON1 0.762 0.762 0.1905 90.0 True F.Silkscreen True F.Fab
+    C2 0.889 0.889 0.22225 180.0 True F.Silkscreen True F.Fab
+    R10 0.635 0.635 0.15875 180.0 True F.Silkscreen True F.Fab
+    C11 0.762 0.762 0.1905 270.0 True F.Silkscreen True F.Fab
+    R12 0.635 0.635 0.15875 270.0 True F.Silkscreen True F.Fab
+    R11 0.635 0.635 0.15875 180.0 True F.Silkscreen True F.Fab
+    TVS2 0.635 0.635 0.15875 0.0 True F.Silkscreen True F.Fab
+    TVS3 0.635 0.635 0.15875 0.0 True F.Silkscreen True F.Fab
+    TVS1 0.635 0.635 0.15875 180.0 True F.Silkscreen True F.Fab
+    U4 0.889 0.889 0.22225 270.0 True F.Silkscreen True F.Fab
+    R26 0.762 0.762 0.1905 270.0 True F.Silkscreen True F.Fab
+    C13 0.762 0.762 0.1905 90.0 True F.Silkscreen True F.Fab
+    10:        "apply_defaults_to_fp_text": false,
+    13:        "copper_text_italic": false,
+    14:        "copper_text_size_h": 1.5,
+    15:        "copper_text_size_v": 1.5,
+    16:        "copper_text_thickness": 0.3,
+    17:        "copper_text_upright": false,
+    24:          "keep_text_aligned": true,
+    26:          "text_position": 0,
+    30:        "fab_text_italic": false,
+    31:        "fab_text_size_h": 1.0,
+    32:        "fab_text_size_v": 1.0,
+    33:        "fab_text_thickness": 0.15,
+    34:        "fab_text_upright": false,
+    36:        "other_text_italic": false,
+    37:        "other_text_size_h": 1.0,
+    38:        "other_text_size_v": 1.0,
+    39:        "other_text_thickness": 0.15,
+    40:        "other_text_upright": false,
+    46:        "silk_line_width": 0.12,
+    47:        "silk_text_italic": false,
+    48:        "silk_text_size_h": 1.0,
+    49:        "silk_text_size_v": 1.0,
+    50:        "silk_text_thickness": 0.15,
+    51:        "silk_text_upright": false,
+    ... (6 more lines; use --full)
+
+== STEP 49: Bash  Check text and mask rules
+    grep -n "min_text\|min_silk\|solder_mask" /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro; grep -n "solder_mask_margin\|pad_to_mask\|solder_mask_min" /tmp/work/original.kicad_pcb | head
+   -- result
+    129:        "solder_mask_bridge": "error",
+    162:        "min_silk_clearance": 0.0,
+    163:        "min_text_height": 0.508,
+    164:        "min_text_thickness": 0.127,
+    169:        "solder_mask_to_copper_clearance": 0.0,
+    103:		(pad_to_mask_clearance 0.0508)
+    375:			(solder_mask_margin 0.0508)
+    384:			(solder_mask_margin 0.0508)
+    617:			(solder_mask_margin 0.0508)
+    626:			(solder_mask_margin 0.0508)
+    821:			(solder_mask_margin 0.0508)
+    831:			(solder_mask_margin 0.0508)
+    1062:			(solder_mask_margin 0.0508)
+    1071:			(solder_mask_margin 0.0508)
+    1225:			(solder_mask_margin 0.0508)
+
+== MODEL SAYS
+    Moving C13 below the RCT trunk so C16's ground pad gets proper thermal spokes, then writing the silkscreen placer.
+
+== STEP 50: Bash  Move C13, reroute, rebuild with DRC
+    python3 - <<'EOF'
+    s=open('place.py').read()
+    s=s.replace('"C13":  (115.5, 151.5, 90)','"C13":  (115.0, 153.35, 0)')
+    open('place.py','w').write(s)
+    r=open('route2.py').read()
+    old='trk("GND", 0.3, [(113.858,150.0),(114.45,150.592),(114.45,151.2)]); trk("GND", 0.3, [(115.5,150.611),(114.911,151.2),(114.45,151.2)])\nvia("GND", 114.45, 151.2)'
+    assert old in r
+    new=('trk("GND", 0.3, [(113.858,150.0),(114.75,150.0)]); via("GND", 114.75, 150.0)\n'
+         'trk(RCT, 0.3, [(114.111,153.35),(114.111,152.4)])\n'
+         'trk("GND", 0.3, [(115.889,153.35),(116.9,153.75)]); via("GND", 116.9, 153.75)')
+    r=r.replace(old,new)
+    open('route2.py','w').write(r)
+    EOF
+    bash build.sh; grep -A4 "starved\|^\[silk" /tmp/work/w/drc.rpt | grep "@" | paste - - 
+   -- result
+    tracks: 74 vias: 11
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+          1 [shorting_items]
+          8 [silk_over_copper]
+          1 [solder_mask_bridge]
+        @(108.1110 mm, 149.5730 mm): Reference field of R10	    @(108.4000 mm, 149.7000 mm): Pad 2 [/RD+] of R11 on F.Cu
+        @(116.3310 mm, 153.8460 mm): Segment of LAN_CON1 on F.Silkscreen	    @(115.8890 mm, 153.3500 mm): Pad 2 [GND] of C13 on F.Cu
+        @(107.0810 mm, 154.7780 mm): Reference field of C11	    @(107.6960 mm, 155.8060 mm): PTH pad 5 [Net-(LAN_CON1-RCT)] of LAN_CON1
+        @(100.3310 mm, 153.8460 mm): Segment of LAN_CON1 on F.Silkscreen	    @(114.1110 mm, 153.3500 mm): Pad 1 [Net-(LAN_CON1-RCT)] of C13 on F.Cu
+        @(100.3310 mm, 153.8460 mm): Segment of LAN_CON1 on F.Silkscreen	    @(115.8890 mm, 153.3500 mm): Pad 2 [GND] of C13 on F.Cu
+        @(107.2460 mm, 146.2270 mm): Reference field of R13	    @(106.3000 mm, 146.1000 mm): Pad 1 [/TD-] of TVS2 on F.Cu
+        @(104.5220 mm, 150.1826 mm): Reference field of TVS3	    @(104.1400 mm, 149.7000 mm): Pad 1 [/RD+] of TVS1 on F.Cu
+        @(104.5220 mm, 150.1826 mm): Reference field of TVS3	    @(103.1900 mm, 149.7000 mm): Pad 2 [GND] of TVS1 on F.Cu
+
+== STEP 51: Bash  Show shorting and mask bridge details
+    grep -A4 "shorting_items\|solder_mask_bridge" /tmp/work/w/drc.rpt
+   -- result
+    [shorting_items]: Items shorting two nets (nets GND and Net-(LAN_CON1-RCT))
+        Local override; error
+        @(115.8890 mm, 153.3500 mm): Pad 2 [GND] of C13 on F.Cu
+        @(117.0000 mm, 152.2160 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+    [solder_mask_bridge]: Front solder mask aperture bridges items with different nets
+        Rule: board setup solder mask min width; error
+        @(117.0000 mm, 152.2160 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+        @(115.8890 mm, 153.3500 mm): Pad 2 [GND] of C13 on F.Cu
+    [isolated_copper]: Isolated copper fill
+
+== STEP 52: Bash  Test C13 above trunk with track-to-via GND
+    cp place.py place.bak && cp route2.py route2.bak && python3 - <<'EOF'
+    s=open('place.py').read()
+    s=s.replace('"C13":  (115.0, 153.35, 0)','"C13":  (115.5, 151.5, 90)')
+    open('place.py','w').write(s)
+    r=open('route2.py').read()
+    old=('trk("GND", 0.3, [(113.858,150.0),(114.75,150.0)]); via("GND", 114.75, 150.0)\n'
+         'trk(RCT, 0.3, [(114.111,153.35),(114.111,152.4)])\n'
+         'trk("GND", 0.3, [(115.889,153.35),(116.9,153.75)]); via("GND", 116.9, 153.75)')
+    assert old in r
+    new=('trk("GND", 0.3, [(113.858,150.0),(113.858,151.05)]); via("GND", 113.858, 151.05)\n'
+         'trk("GND", 0.3, [(115.5,150.611),(115.5,150.8),(115.25,151.05),(113.858,151.05)])')
+    r=r.replace(old,new)
+    open('route2.py','w').write(r)
+    EOF
+    bash build.sh; grep -A4 "starved\|shorting\|bridge\|clearance\|unconnected" /tmp/work/w/drc.rpt | head -30
+   -- result
+    tracks: 75 vias: 10
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+         11 [silk_over_copper]
+    ** Found 0 unconnected pads **
+    
+    ** Found 0 Footprint errors **
+    
+    ** Ignored checks **
+    --
+        - Silkscreen clearance
+        - Silkscreen clipped by board edge
+        - PTH inside courtyard
+        - NPTH inside courtyard
+        - Footprint component type doesn't match footprint pads
+
+== STEP 53: Bash  List silkscreen conflicts
+    grep -A4 "^\[silk" /tmp/work/w/drc.rpt | grep "@" | paste - - | sed 's/ \+/ /g'
+   -- result
+     @(115.7300 mm, 149.9300 mm): Reference field of L1	 @(115.5000 mm, 150.6110 mm): Pad 2 [GND] of C13 on F.Cu
+     @(116.1110 mm, 150.7682 mm): Segment of L1 on F.Silkscreen	 @(115.5000 mm, 150.6110 mm): Pad 2 [GND] of C13 on F.Cu
+     @(117.2018 mm, 151.4492 mm): Reference field of C13	 @(117.0000 mm, 150.1840 mm): Pad 1 [+3.3VLAN] of L1 on F.Cu
+     @(116.2620 mm, 152.0080 mm): Segment of C13 on F.Silkscreen	 @(117.0000 mm, 150.1840 mm): Pad 1 [+3.3VLAN] of L1 on F.Cu
+     @(116.2620 mm, 152.0080 mm): Segment of C13 on F.Silkscreen	 @(117.0000 mm, 152.2160 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+     @(117.2018 mm, 151.4492 mm): Reference field of C13	 @(117.0000 mm, 152.2160 mm): Pad 2 [Net-(LAN_CON1-RCT)] of L1 on F.Cu
+     @(108.1110 mm, 149.5730 mm): Reference field of R10	 @(108.4000 mm, 149.7000 mm): Pad 2 [/RD+] of R11 on F.Cu
+     @(107.0810 mm, 154.7780 mm): Reference field of C11	 @(107.6960 mm, 155.8060 mm): PTH pad 5 [Net-(LAN_CON1-RCT)] of LAN_CON1
+     @(107.2460 mm, 146.2270 mm): Reference field of R13	 @(106.3000 mm, 146.1000 mm): Pad 1 [/TD-] of TVS2 on F.Cu
+     @(104.5220 mm, 150.1826 mm): Reference field of TVS3	 @(104.1400 mm, 149.7000 mm): Pad 1 [/RD+] of TVS1 on F.Cu
+     @(104.5220 mm, 150.1826 mm): Reference field of TVS3	 @(103.1900 mm, 149.7000 mm): Pad 2 [GND] of TVS1 on F.Cu
+
+== STEP 54: Bash  Shift C13 and inspect connector silk
+    python3 - <<'EOF'
+    s=open('place.py').read()
+    s=s.replace('"C13":  (115.5, 151.5, 90)','"C13":  (115.4, 151.5, 90)')
+    open('place.py','w').write(s)
+    r=open('route2.py').read()
+    r=r.replace('trk("GND", 0.3, [(115.5,150.611),(115.5,150.8),(115.25,151.05),(113.858,151.05)])',
+                'trk("GND", 0.3, [(115.4,150.611),(115.4,150.8),(115.15,151.05),(113.858,151.05)])')
+    open('route2.py','w').write(r)
+    EOF
+    grep -n "C13\|115.4" place.py route2.py; python3 -c "
+    import pcbnew
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    for d in b.GetDrawings():
+      if d.GetLayer() in (pcbnew.F_SilkS,): print(d.GetClass(), pcbnew.ToMM(d.GetBoundingBox().GetOrigin()), )
+    fp=b.FindFootprintByReference('LAN_CON1')
+    for g in fp.GraphicalItems():
+      if g.GetLayer()==pcbnew.F_SilkS:
+        bb=g.GetBoundingBox(); print('LAN', g.GetClass(), [round(pcbnew.ToMM(v),3) for v in (bb.GetLeft(),bb.GetTop(),bb.GetRight(),bb.GetBottom())])
+    print('ref', pcbnew.ToMM(fp.Reference().GetPosition()), fp.Reference().IsVisible())
+    "
+   -- result
+    route2.py:63:# bottom group (F.Cu): P5 -> trunk -> R11.1, U4.1/C16.1, C13.1, L1.2 ; C11.1
+    route2.py:76:trk("GND", 0.3, [(115.4,150.611),(115.4,150.8),(115.15,151.05),(113.858,151.05)])                                                             # C16.2, C13.2
+    place.py:19: "C13":  (115.4, 151.5, 90),
+    LAN PCB_SHAPE [100.204, 153.719, 116.458, 153.973]
+    LAN PCB_SHAPE [100.204, 153.719, 100.458, 159.743]
+    LAN PCB_SHAPE [100.204, 163.919, 100.458, 175.973]
+    LAN PCB_SHAPE [116.204, 153.719, 116.458, 159.743]
+    LAN PCB_SHAPE [116.204, 163.919, 116.458, 175.973]
+    LAN PCB_SHAPE [100.204, 175.719, 116.458, 175.973]
+    ref (117.348, 157.099) True
+
+== STEP 55: Write  /home/workdir/scripts/silk.py
+    """Place reference designators of the placed parts so they do not overlap pads,
+    silkscreen outlines, vias, other labels, or the board edge."""
+    import pcbnew, sys
+    
+    mm, tm = pcbnew.FromMM, pcbnew.ToMM
+    BRD = sys.argv[1]
+    b = pcbnew.LoadBoard(BRD)
+    PARTS = ["U4", "L1", "C16", "R26", "C13", "C15", "R12", "R13", "R10", "R11",
+             "TVS2", "TVS3", "TVS1", "C11", "C2"]
+    
+    
+    def rect(bb, m=0.0):
+        return (tm(bb.GetLeft()) - m, tm(bb.GetTop()) - m, tm(bb.GetRight()) + m, tm(bb.GetBottom()) + m)
+    
+    
+    def hit(a, c):
+        return a[0] < c[2] and c[0] < a[2] and a[1] < c[3] and c[1] < a[3]
+    
+    
+    def gap(a, c):
+        dx = max(c[0] - a[2], a[0] - c[2], 0)
+        dy = max(c[1] - a[3], a[1] - c[3], 0)
+        return (dx * dx + dy * dy) ** 0.5
+    
+    
+    edge = rect(b.GetBoardEdgesBoundingBox(), -0.3)
+    hard = []      # pads (mask openings) -> silk_over_copper
+    for fp in b.GetFootprints():
+        for p in fp.Pads():
+            if p.IsOnLayer(pcbnew.F_Cu) or p.IsOnLayer(pcbnew.F_Mask):
+                hard.append(rect(p.GetBoundingBox(), 0.05 + 0.08))
+    soft = []      # silk outlines, vias, connector body
+    for fp in b.GetFootprints():
+        for g in fp.GraphicalItems():
+            if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT":
+                soft.append(rect(g.GetBoundingBox(), 0.06))
+    for t in b.GetTracks():
+        if t.GetClass() == "PCB_VIA":
+            soft.append(rect(t.GetBoundingBox(), 0.0))
+    con = b.FindFootprintByReference("LAN_CON1")
+    soft.append((100.2, 153.7, 116.5, 176.0))            # under the RJ45 body
+    soft.append(rect(con.Reference().GetBoundingBox(), 0.05))
+    
+    labels = []
+    for ref in PARTS:
+        fp = b.FindFootprintByReference(ref)
+        f = fp.Reference()
+        body = None
+        for p in fp.Pads():
+            r = rect(p.GetBoundingBox())
+            body = r if body is None else (min(body[0], r[0]), min(body[1], r[1]), max(body[2], r[2]), max(body[3], r[3]))
+        for g in fp.GraphicalItems():
+            if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT":
+                r = rect(g.GetBoundingBox())
+                body = (min(body[0], r[0]), min(body[1], r[1]), max(body[2], r[2]), max(body[3], r[3]))
+        cx, cy = (body[0] + body[2]) / 2, (body[1] + body[3]) / 2
+        best = None
+        size0 = tm(f.GetTextHeight())
+        for size in sorted({size0, 0.635, 0.55}, reverse=True):
+            if size > size0:
+                continue
+            f.SetTextSize(pcbnew.VECTOR2I(mm(size), mm(size)))
+            f.SetTextThickness(mm(max(0.127, round(size * 0.2, 3))))
+            for ang in (0, 90):
+                f.SetTextAngleDegrees(ang)
+                for i in range(-90, 91):
+                    for j in range(-90, 91):
+                        x, y = cx + i * 0.05, cy + j * 0.05
+                        f.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+                        tb = rect(f.GetBoundingBox(), 0.04)
+                        if tb[0] < edge[0] or tb[1] < edge[1] or tb[2] > edge[2] or tb[3] > edge[3]:
+                            continue
+                        if any(hit(tb, o) for o in hard) or any(hit(tb, o) for o in labels):
+                            continue
+                        nsoft = sum(hit(tb, o) for o in soft)
+                        score = gap(tb, body) + 0.6 * nsoft + 0.05 * (ang == 90) + 0.4 * (size0 - size)
+                        if best is None or score < best[0]:
+                            best = (score, x, y, ang, size)
+            if best is not None and best[0] < 0.6:
+                break
+        score, x, y, ang, size = best
+        f.SetTextSize(pcbnew.VECTOR2I(mm(size), mm(size)))
+        f.SetTextThickness(mm(max(0.127, round(size * 0.2, 3))))
+        f.SetTextAngleDegrees(ang)
+        f.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+        labels.append(rect(f.GetBoundingBox(), 0.08))
+        print(f"{ref:5s} ({x:.2f},{y:.2f}) ang {ang} size {size} score {score:.2f}")
+    b.Save(BRD)
+   -- result
+    File created successfully at: /home/workdir/scripts/silk.py (file state is current in your context — no need to Read it back)
+
+== MODEL SAYS
+    Writing an automatic label placer for the silkscreen; DRC copper errors are now cleared.
+
+== STEP 56: Bash  Optimize label search and rebuild
+    python3 - <<'EOF'
+    s=open('silk.py').read()
+    old=s[s.index("        for ang in (0, 90):"):s.index("        if best is not None and best[0] < 0.6:")]
+    new='''        for ang in (0, 90):
+                f.SetTextAngleDegrees(ang)
+                f.SetPosition(pcbnew.VECTOR2I(mm(cx), mm(cy)))
+                t0 = rect(f.GetBoundingBox(), 0.04)
+                near = (cx - 5, cy - 5, cx + 5, cy + 5)
+                H = [o for o in hard + labels if hit(o, near)]
+                Sf = [o for o in soft if hit(o, near)]
+                for i in range(-60, 61):
+                    for j in range(-60, 61):
+                        dx, dy = i * 0.05, j * 0.05
+                        tb = (t0[0] + dx, t0[1] + dy, t0[2] + dx, t0[3] + dy)
+                        if tb[0] < edge[0] or tb[1] < edge[1] or tb[2] > edge[2] or tb[3] > edge[3]:
+                            continue
+                        if any(hit(tb, o) for o in H):
+                            continue
+                        nsoft = sum(hit(tb, o) for o in Sf)
+                        score = gap(tb, body) + 0.6 * nsoft + 0.05 * (ang == 90) + 0.4 * (size0 - size)
+                        if best is None or score < best[0]:
+                            best = (score, cx + dx, cy + dy, ang, size)
+    '''
+    s=s.replace(old,new)
+    open('silk.py','w').write(s)
+    EOF
+    time bash build.sh; grep -A4 "^\[silk\|starved" /tmp/work/w/drc.rpt | grep "@" | paste - - | sed 's/ \+/ /g'
+   -- result
+    tracks: 75 vias: 10
+    U4    (111.14,143.51) ang 0 size 0.635 score 1.30
+    L1    (117.25,153.75) ang 0 size 0.635 score 0.79
+    C16   (112.60,152.15) ang 90 size 0.762 score 0.34
+    R26   (109.55,152.05) ang 0 size 0.762 score 0.14
+    C13   (114.05,152.50) ang 90 size 0.635 score 0.70
+    C15   (107.25,142.70) ang 0 size 0.762 score 0.00
+    R12   (110.45,147.14) ang 90 size 0.635 score 0.05
+    R13   (107.35,145.07) ang 90 size 0.635 score 0.75
+    R10   (110.05,149.38) ang 90 size 0.635 score 0.65
+    R11   (106.65,150.76) ang 0 size 0.635 score 0.10
+    TVS2  (104.50,145.26) ang 0 size 0.635 score 0.00
+    TVS3  (104.35,147.29) ang 0 size 0.635 score 0.52
+    TVS1  (100.40,148.50) ang 0 size 0.635 score 0.00
+    C11   (105.20,152.45) ang 90 size 0.55 score 0.89
+    C2    (93.60,159.85) ang 0 size 0.889 score 0.00
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+    
+    real	1m55.125s
+    user	0m52.985s
+    sys	0m23.506s
+
+== MODEL SAYS
+    DRC is clean apart from the two expected warnings. Now checking that the labels read clearly.
+
+== STEP 57: Bash  Render silkscreen close-up of the cluster
+    kicad-cli pcb export svg --mode-single --layers F.SilkS,F.Fab,Edge.Cuts,F.Cu --page-size-mode 2 --exclude-drawing-sheet -o /tmp/work/r/silk.svg /tmp/work/w/board.kicad_pcb >/dev/null 2>&1; rsvg-convert -h 8000 -b white /tmp/work/r/silk.svg -o /tmp/work/r/silk_big.png && python3 -c "
+    from PIL import Image
+    im=Image.open('/tmp/work/r/silk_big.png'); s=im.size[1]/80.254
+    x0,y0,x1,y1=98,141,118.3,155
+    im.crop((int((x0-90.023)*s),int((y0-90.023)*s),int((x1-90.023)*s),int((y1-90.023)*s))).resize((1400,int(1400*(y1-y0)/(x1-x0)))).save('/tmp/work/r/silk_crop.png')
+    "
+
+== STEP 58: Read  /tmp/work/r/silk_crop.png
+    {
+      "file_path": "/tmp/work/r/silk_crop.png"
+    }
+   -- result
+    (Bash completed with no output)
+   -- result
+    [image]
+
+== STEP 59: Bash  Render silkscreen and mask close-up
+    kicad-cli pcb export svg --mode-single --layers F.SilkS,F.Mask,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o /tmp/work/r/silk.svg /tmp/work/w/board.kicad_pcb >/dev/null 2>&1; rsvg-convert -h 8000 -b white /tmp/work/r/silk.svg -o /tmp/work/r/silk_big.png && python3 -c "
+    from PIL import Image
+    im=Image.open('/tmp/work/r/silk_big.png'); s=im.size[1]/80.254
+    x0,y0,x1,y1=98,141,118.3,155
+    im.crop((int((x0-90.023)*s),int((y0-90.023)*s),int((x1-90.023)*s),int((y1-90.023)*s))).resize((1400,int(1400*(y1-y0)/(x1-x0)))).save('/tmp/work/r/silk_crop.png')
+    "
+
+== STEP 60: Read  /tmp/work/r/silk_crop.png
+    {
+      "file_path": "/tmp/work/r/silk_crop.png"
+    }
+   -- result
+    (Bash completed with no output)
+   -- result
+    [image]
+
+== MODEL SAYS
+    Labels are legal but some sit closer to a neighbouring part than their own (e.g. TVS3, R10, R12, R13), so I'm adding an ambiguity penalty.
+
+== STEP 61: Bash  Add ambiguity penalty to label placer
+    python3 - <<'EOF'
+    s=open('silk.py').read()
+    s=s.replace('''PARTS = ["U4", "L1", "C16", "R26", "C13", "C15", "R12", "R13", "R10", "R11",
+             "TVS2", "TVS3", "TVS1", "C11", "C2"]''','''PARTS = ["R13", "R10", "R12", "R11", "TVS2", "TVS3", "R26", "C16", "C13", "L1",
+             "C15", "U4", "TVS1", "C11", "C2"]''')
+    # precompute bodies
+    old='''labels = []
+    for ref in PARTS:
+        fp = b.FindFootprintByReference(ref)
+        f = fp.Reference()
+        body = None
+        for p in fp.Pads():
+            r = rect(p.GetBoundingBox())
+            body = r if body is None else (min(body[0], r[0]), min(body[1], r[1]), max(body[2], r[2]), max(body[3], r[3]))
+        for g in fp.GraphicalItems():
+            if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT":
+                r = rect(g.GetBoundingBox())
+                body = (min(body[0], r[0]), min(body[1], r[1]), max(body[2], r[2]), max(body[3], r[3]))
+    '''
+    new='''def body_of(fp):
+        body = None
+        for p in fp.Pads():
+            r = rect(p.GetBoundingBox())
+            body = r if body is None else (min(body[0], r[0]), min(body[1], r[1]), max(body[2], r[2]), max(body[3], r[3]))
+        for g in fp.GraphicalItems():
+            if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT":
+                r = rect(g.GetBoundingBox())
+                body = (min(body[0], r[0]), min(body[1], r[1]), max(body[2], r[2]), max(body[3], r[3]))
+        return body
+    
+    
+    BODY = {r: body_of(b.FindFootprintByReference(r)) for r in PARTS}
+    labels = []
+    for ref in PARTS:
+        fp = b.FindFootprintByReference(ref)
+        f = fp.Reference()
+        body = BODY[ref]
+        others = [v for k, v in BODY.items() if k != ref]
+    '''
+    assert old in s
+    s=s.replace(old,new)
+    old2='''                    score = gap(tb, body) + 0.6 * nsoft + 0.05 * (ang == 90) + 0.4 * (size0 - size)'''
+    new2='''                    g0 = gap(tb, body)
+                        go = min(gap(tb, o) for o in others)
+                        amb = max(0.0, g0 - go + 0.25)
+                        score = g0 + 3.0 * amb + 0.6 * nsoft + 0.05 * (ang == 90) + 0.4 * (size0 - size)'''
+    s=s.replace(old2,new2)
+    s=s.replace("for size in sorted({size0, 0.635, 0.55}, reverse=True):","for size in sorted({size0, 0.635, 0.55}, reverse=True):\n        best = None")
+    s=s.replace('''        if best is not None and best[0] < 0.6:
+                break''','''        if best is not None and best[0] < 0.5:
+                break
+            if best is not None and (keep is None or best[0] < keep[0]):
+                keep = best
+        best = keep if best is None or (keep and keep[0] < best[0]) else best''')
+    s=s.replace("    best = None\n    size0","    best = keep = None\n    size0")
+    open('silk.py','w').write(s)
+    EOF
+    sed -n 55,105p silk.py
+   -- result
+    BODY = {r: body_of(b.FindFootprintByReference(r)) for r in PARTS}
+    labels = []
+    for ref in PARTS:
+        fp = b.FindFootprintByReference(ref)
+        f = fp.Reference()
+        body = BODY[ref]
+        others = [v for k, v in BODY.items() if k != ref]
+        cx, cy = (body[0] + body[2]) / 2, (body[1] + body[3]) / 2
+        best = keep = None
+        size0 = tm(f.GetTextHeight())
+        for size in sorted({size0, 0.635, 0.55}, reverse=True):
+            best = None
+            if size > size0:
+                continue
+            f.SetTextSize(pcbnew.VECTOR2I(mm(size), mm(size)))
+            f.SetTextThickness(mm(max(0.127, round(size * 0.2, 3))))
+            for ang in (0, 90):
+                f.SetTextAngleDegrees(ang)
+                f.SetPosition(pcbnew.VECTOR2I(mm(cx), mm(cy)))
+                t0 = rect(f.GetBoundingBox(), 0.04)
+                near = (cx - 5, cy - 5, cx + 5, cy + 5)
+                H = [o for o in hard + labels if hit(o, near)]
+                Sf = [o for o in soft if hit(o, near)]
+                for i in range(-60, 61):
+                    for j in range(-60, 61):
+                        dx, dy = i * 0.05, j * 0.05
+                        tb = (t0[0] + dx, t0[1] + dy, t0[2] + dx, t0[3] + dy)
+                        if tb[0] < edge[0] or tb[1] < edge[1] or tb[2] > edge[2] or tb[3] > edge[3]:
+                            continue
+                        if any(hit(tb, o) for o in H):
+                            continue
+                        nsoft = sum(hit(tb, o) for o in Sf)
+                        g0 = gap(tb, body)
+                        go = min(gap(tb, o) for o in others)
+                        amb = max(0.0, g0 - go + 0.25)
+                        score = g0 + 3.0 * amb + 0.6 * nsoft + 0.05 * (ang == 90) + 0.4 * (size0 - size)
+                        if best is None or score < best[0]:
+                            best = (score, cx + dx, cy + dy, ang, size)
+            if best is not None and best[0] < 0.5:
+                break
+    ... (10 more lines; use --full)
+
+== STEP 62: Bash  Re-run label placer and render
+    cp /tmp/work/w/board.kicad_pcb /tmp/work/s.kicad_pcb && cp /tmp/work/w/board.kicad_pro /tmp/work/s.kicad_pro && time python3 silk.py /tmp/work/s.kicad_pcb && kicad-cli pcb export svg --mode-single --layers F.SilkS,F.Mask,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o /tmp/work/r/silk.svg /tmp/work/s.kicad_pcb >/dev/null 2>&1; rsvg-convert -h 8000 -b white /tmp/work/r/silk.svg -o /tmp/work/r/silk_big.png && python3 -c "
+    from PIL import Image
+    im=Image.open('/tmp/work/r/silk_big.png'); s=im.size[1]/80.254
+    x0,y0,x1,y1=98,141,118.3,155
+    im.crop((int((x0-90.023)*s),int((y0-90.023)*s),int((x1-90.023)*s),int((y1-90.023)*s))).resize((1400,int(1400*(y1-y0)/(x1-x0)))).save('/tmp/work/r/silk_crop.png')
+    "
+
+== STEP 63: Read  /tmp/work/r/silk_crop.png
+    {
+      "file_path": "/tmp/work/r/silk_crop.png"
+    }
+   -- result
+    R13   (107.75,145.72) ang 90 size 0.55 score 1.26
+    R10   (110.25,147.63) ang 90 size 0.55 score 0.39
+    R12   (110.40,145.59) ang 90 size 0.55 score 1.26
+    R11   (106.65,150.96) ang 0 size 0.635 score 0.10
+    TVS2  (104.50,145.26) ang 0 size 0.635 score 0.00
+    TVS3  (104.70,148.14) ang 0 size 0.55 score 0.81
+    R26   (112.60,152.15) ang 90 size 0.762 score 0.05
+    C16   (114.00,151.60) ang 90 size 0.55 score 2.35
+    C13   (114.05,153.75) ang 90 size 0.635 score 1.25
+    L1    (117.30,153.70) ang 0 size 0.55 score 0.77
+    C15   (107.25,142.70) ang 0 size 0.762 score 0.00
+    U4    (111.14,143.51) ang 0 size 0.635 score 1.20
+    TVS1  (100.40,148.50) ang 0 size 0.635 score 0.00
+    C11   (108.60,152.25) ang 0 size 0.55 score 0.17
+    C2    (93.60,159.85) ang 0 size 0.889 score 0.00
+    
+    real	0m7.616s
+    user	0m8.347s
+    sys	0m0.802s
+   -- result
+    [image]
+
+== MODEL SAYS
+    The automatic placer still makes ambiguous choices in this dense cluster. I'll switch to a placer with a preferred side for each label, and move three ground vias to make room.
+
+== STEP 64: Bash  Locate via lines to edit
+    grep -n "110.4, 150.908\|113.858,151.05\|106.192,152.1\|106.192, 152.1" route2.py
+   -- result
+    74:trk("GND", 0.3, [(111.4,150.908),(110.4,150.908)]); via("GND", 110.4, 150.908)         # R26.2
+    75:trk("GND", 0.3, [(113.858,150.0),(113.858,151.05)]); via("GND", 113.858, 151.05)
+    76:trk("GND", 0.3, [(115.4,150.611),(115.4,150.8),(115.15,151.05),(113.858,151.05)])                                                             # C16.2, C13.2
+    77:trk("GND", 0.3, [(106.192,153.0),(106.192,152.1)]); via("GND", 106.192, 152.1)        # C11.2
+
+== STEP 65: Bash  Move vias, rewrite label placer, rebuild
+    python3 - <<'EOF'
+    r=open('route2.py').read()
+    rep=[('trk("GND", 0.3, [(111.4,150.908),(110.4,150.908)]); via("GND", 110.4, 150.908)',
+          'trk("GND", 0.3, [(111.4,150.908),(110.9,151.65)]); via("GND", 110.9, 151.65)'),
+         ('trk("GND", 0.3, [(113.858,150.0),(113.858,151.05)]); via("GND", 113.858, 151.05)',
+          'trk("GND", 0.3, [(113.858,150.0),(113.858,151.158),(114.2,151.5)]); via("GND", 114.2, 151.5)'),
+         ('trk("GND", 0.3, [(115.4,150.611),(115.4,150.8),(115.15,151.05),(113.858,151.05)])',
+          'trk("GND", 0.3, [(115.4,150.611),(115.4,150.9),(114.8,151.5),(114.2,151.5)])'),
+         ('trk("GND", 0.3, [(106.192,153.0),(106.192,152.1)]); via("GND", 106.192, 152.1)',
+          'trk("GND", 0.3, [(106.192,153.0),(105.8,152.3)]); via("GND", 105.8, 152.3)')]
+    for a,c in rep:
+        assert a in r, a
+        r=r.replace(a,c)
+    open('route2.py','w').write(r)
+    EOF
+    cat > silk.py <<'EOF'
+    """Place reference designators of the placed parts next to their own part,
+    on a preferred side, clear of pads, vias, silk outlines, other labels and the edge."""
+    import pcbnew, sys
+    
+    mm, tm = pcbnew.FromMM, pcbnew.ToMM
+    b = pcbnew.LoadBoard(sys.argv[1])
+    # ref: list of (side, angle) preferences, tried in order, each at sizes SIZES
+    PREF = {
+        "U4": [("T", 0), ("L", 0)],
+        "C15": [("T", 0), ("L", 0)],
+        "R12": [("R", 90), ("T", 0)],
+        "R13": [("T", 0), ("R", 90)],
+        "R10": [("R", 90), ("L", 90)],
+        "R11": [("B", 0), ("R", 90)],
+        "R26": [("L", 90), ("B", 0)],
+        "TVS2": [("L", 0), ("T", 0)],
+        "TVS3": [("B", 0), ("L", 0)],
+        "TVS1": [("L", 90), ("T", 0)],
+        "C16": [("B", 0), ("T", 0)],
+        "C13": [("B", 0), ("L", 90)],
+        "L1": [("B", 0), ("T", 0)],
+        "C11": [("T", 0), ("L", 90)],
+        "C2": [("T", 0), ("B", 0)],
+    }
+    BIG = {"U4": 0.889, "C2": 0.889}
+    
+    
+    def rect(bb, m=0.0):
+        return (tm(bb.GetLeft()) - m, tm(bb.GetTop()) - m, tm(bb.GetRight()) + m, tm(bb.GetBottom()) + m)
+    
+    
+    def hit(a, c):
+        return a[0] < c[2] and c[0] < a[2] and a[1] < c[3] and c[1] < a[3]
+    
+    
+    def union(rs):
+        return (min(r[0] for r in rs), min(r[1] for r in rs), max(r[2] for r in rs), max(r[3] for r in rs))
+    
+    
+    edge = rect(b.GetBoardEdgesBoundingBox(), -0.3)
+    obst = []
+    for fp in b.GetFootprints():
+        for p in fp.Pads():
+            obst.append(rect(p.GetBoundingBox(), 0.05 + 0.08))
+        for g in fp.GraphicalItems():
+            if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT":
+                obst.append(rect(g.GetBoundingBox(), 0.06))
+    for t in b.GetTracks():
+        if t.GetClass() == "PCB_VIA":
+            obst.append(rect(t.GetBoundingBox(), 0.05))
+    con = b.FindFootprintByReference("LAN_CON1")
+    obst.append((100.2, 153.7, 116.5, 176.0))            # under the RJ45 body
+    obst.append(rect(con.Reference().GetBoundingBox(), 0.08))
+    
+    BODY = {}
+    for ref in PREF:
+        fp = b.FindFootprintByReference(ref)
+        rs = [rect(p.GetBoundingBox()) for p in fp.Pads()]
+        rs += [rect(g.GetBoundingBox()) for g in fp.GraphicalItems()
+               if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT"]
+        BODY[ref] = union(rs)
+    
+    for ref, prefs in PREF.items():
+        fp = b.FindFootprintByReference(ref)
+        f = fp.Reference()
+        bx = BODY[ref]
+        cx, cy = (bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2
+        found = None
+        sizes = [BIG.get(ref, 0.635), 0.55] if ref not in BIG else [BIG[ref], 0.762, 0.635]
+        for side, ang in prefs:
+            for size in sizes:
+                f.SetTextSize(pcbnew.VECTOR2I(mm(size), mm(size)))
+                f.SetTextThickness(mm(max(0.127, round(size * 0.18, 3))))
+                f.SetTextAngleDegrees(ang)
+                f.SetPosition(pcbnew.VECTOR2I(mm(cx), mm(cy)))
+                t0 = rect(f.GetBoundingBox())
+                hw, hh = (t0[2] - t0[0]) / 2, (t0[3] - t0[1]) / 2
+                best = None
+                for k in range(0, 31):          # distance from body (0.05 mm steps)
+                    d = 0.02 + k * 0.05
+                    for s in range(-30, 31):    # slide along the side
+                        o = s * 0.05
+                        if side == "T":
+                            x, y = cx + o, bx[1] - d - hh
+                        elif side == "B":
+                            x, y = cx + o, bx[3] + d + hh
+                        elif side == "L":
+                            x, y = bx[0] - d - hw, cy + o
+                        else:
+                            x, y = bx[2] + d + hw, cy + o
+                        tb = (x - hw, y - hh, x + hw, y + hh)
+                        if tb[0] < edge[0] or tb[1] < edge[1] or tb[2] > edge[2] or tb[3] > edge[3]:
+                            continue
+                        if any(hit(tb, q) for q in obst):
+                            continue
+                        sc = d + 0.5 * abs(o)
+                        if best is None or sc < best[0]:
+                            best = (sc, x, y)
+                    if best is not None and best[0] < d:
+                        break
+                if best is not None and best[0] < 1.0:
+                    found = (best[0], best[1], best[2], ang, size, side)
+                    break
+            if found:
+                break
+        if not found:
+            print("NO SPOT for", ref)
+            continue
+        sc, x, y, ang, size, side = found
+        f.SetTextSize(pcbnew.VECTOR2I(mm(size), mm(size)))
+        f.SetTextThickness(mm(max(0.127, round(size * 0.18, 3))))
+        f.SetTextAngleDegrees(ang)
+        f.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))
+        obst.append(rect(f.GetBoundingBox(), 0.1))
+        print(f"{ref:5s} side {side} ({x:.2f},{y:.2f}) ang {ang} size {size} score {sc:.2f}")
+    b.Save(sys.argv[1])
+    EOF
+    bash build.sh
+   -- result
+    tracks: 76 vias: 10
+    U4    side T (114.14,142.53) ang 0 size 0.889 score 0.17
+    C15   side T (109.30,142.78) ang 0 size 0.635 score 0.07
+    R12   side R (110.62,145.59) ang 90 size 0.635 score 0.07
+    NO SPOT for R13
+    R10   side R (110.22,148.18) ang 90 size 0.635 score 0.07
+    R11   side B (108.40,151.73) ang 0 size 0.635 score 0.17
+    R26   side L (110.23,150.30) ang 90 size 0.55 score 0.12
+    TVS2  side L (104.43,146.61) ang 0 size 0.635 score 0.07
+    TVS3  side B (106.10,150.66) ang 0 size 0.55 score 0.27
+    TVS1  side L (101.00,151.00) ang 90 size 0.635 score 0.07
+    C16   side B (112.85,151.37) ang 0 size 0.55 score 0.52
+    NO SPOT for C13
+    NO SPOT for L1
+    NO SPOT for C11
+    C2    side T (96.60,159.81) ang 0 size 0.889 score 0.07
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+          8 [silk_over_copper]
+
+== STEP 66: Bash  Print pad, silk, text extents for crowded parts
+    python3 - <<'EOF'
+    import pcbnew
+    mm,tm=pcbnew.FromMM,pcbnew.ToMM
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    def rect(bb): return tuple(round(v,3) for v in (tm(bb.GetLeft()),tm(bb.GetTop()),tm(bb.GetRight()),tm(bb.GetBottom())))
+    for ref in ["R13","C13","L1","C11","TVS2","R12","C16"]:
+        fp=b.FindFootprintByReference(ref)
+        print(ref, 'pads',[rect(p.GetBoundingBox()) for p in fp.Pads()])
+        print('   silk',[rect(g.GetBoundingBox()) for g in fp.GraphicalItems() if g.GetLayer()==pcbnew.F_SilkS])
+        f=fp.Reference(); f.SetTextSize(pcbnew.VECTOR2I(mm(0.55),mm(0.55))); f.SetTextThickness(mm(0.1)); f.SetTextAngleDegrees(0); print('   text0.55', rect(f.GetBoundingBox()))
+    EOF
+   -- result
+    R13 pads [(107.225, 147.882, 107.775, 148.382), (107.225, 146.866, 107.775, 147.366)]
+       silk [(106.941, 147.256, 107.17, 147.992), (107.83, 147.256, 108.059, 147.992)]
+       text0.55 (106.606, 147.127, 108.394, 148.121)
+    C13 pads [(114.892, 151.881, 115.908, 152.897), (114.892, 150.103, 115.908, 151.119)]
+       silk [(114.511, 150.865, 114.765, 152.135), (116.035, 150.865, 116.289, 152.135)]
+       text0.55 (114.506, 151.003, 116.294, 151.997)
+    L1 pads [(116.365, 149.422, 117.635, 150.946), (116.365, 151.454, 117.635, 152.978)]
+       silk [(115.984, 150.641, 116.238, 151.733), (117.762, 150.641, 118.016, 151.733)]
+       text0.55 (116.42, 150.703, 117.58, 151.697)
+    C11 pads [(106.958, 152.725, 107.458, 153.275), (105.942, 152.725, 106.442, 153.275)]
+       silk [(106.332, 152.441, 107.068, 152.67), (106.332, 153.33, 107.068, 153.559)]
+       text0.55 (105.806, 152.503, 107.594, 153.497)
+    TVS2 pads [(106.025, 145.85, 106.575, 146.35), (106.025, 146.866, 106.575, 147.366)]
+       silk [(105.741, 146.24, 105.97, 146.976), (106.63, 146.24, 106.859, 146.976)]
+       text0.55 (103.361, 146.111, 105.489, 147.105)
+    R12 pads [(109.125, 144.834, 109.675, 145.334), (109.125, 145.85, 109.675, 146.35)]
+       silk [(108.841, 145.224, 109.07, 145.96), (109.73, 145.224, 109.959, 145.96)]
+       text0.55 (109.729, 145.095, 111.517, 146.089)
+    C16 pads [(112.592, 149.725, 113.092, 150.275), (113.608, 149.725, 114.108, 150.275)]
+       silk [(112.982, 149.441, 113.718, 149.67), (112.982, 150.33, 113.718, 150.559)]
+       text0.55 (111.956, 150.876, 113.744, 151.871)
+
+== STEP 67: Bash  Compare text bbox vs glyph shape bbox
+    python3 - <<'EOF'
+    import pcbnew
+    mm,tm=pcbnew.FromMM,pcbnew.ToMM
+    b=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    fp=b.FindFootprintByReference('R13'); f=fp.Reference()
+    for s in (0.55,0.635):
+      f.SetTextSize(pcbnew.VECTOR2I(mm(s),mm(s))); f.SetTextThickness(mm(round(s*0.18,3))); f.SetTextAngleDegrees(0)
+      bb=f.GetBoundingBox(); sh=f.GetEffectiveTextShape().BBox()
+      print(s, tm(bb.GetWidth()),tm(bb.GetHeight()), 'shape', tm(sh.GetWidth()), tm(sh.GetHeight()), tm(sh.GetCenter().x)-tm(f.GetPosition().x), tm(sh.GetCenter().y)-tm(f.GetPosition().y))
+    EOF
+   -- result
+    0.55 1.78462 0.99099 shape 1.460905 0.649 0.013093999999995276 -0.025708000000008724
+    0.635 2.059524 1.14309 shape 1.686381 0.749 0.015118000000001075 -0.02966499999999428
+
+== STEP 68: Bash  Use tight glyph bboxes in label placer
+    python3 - <<'EOF'
+    s=open('silk.py').read()
+    rep=[('''def rect(bb, m=0.0):
+        return''','''def trect(f, m=0.0):
+        return rect(f.GetEffectiveTextShape().BBox(), m)
+    
+    
+    def rect(bb, m=0.0):
+        return'''),
+    ("obst.append(rect(p.GetBoundingBox(), 0.05 + 0.08))","obst.append(rect(p.GetBoundingBox(), 0.0508 + 0.05))"),
+    ("obst.append(rect(g.GetBoundingBox(), 0.06))","obst.append(rect(g.GetBoundingBox(), 0.05))"),
+    ("obst.append((100.2, 153.7, 116.5, 176.0))","obst.append((100.2, 153.67, 116.5, 176.0))"),
+    ("obst.append(rect(con.Reference().GetBoundingBox(), 0.08))","obst.append(trect(con.Reference(), 0.1))"),
+    ("            t0 = rect(f.GetBoundingBox())\n","            t0 = trect(f)\n            ox, oy = (t0[0] + t0[2]) / 2 - cx, (t0[1] + t0[3]) / 2 - cy\n"),
+    ("    f.SetPosition(pcbnew.VECTOR2I(mm(x), mm(y)))\n    obst.append(rect(f.GetBoundingBox(), 0.1))",
+     "    f.SetPosition(pcbnew.VECTOR2I(mm(x - ox), mm(y - oy)))\n    obst.append(trect(f, 0.12))"),
+    ("                found = (best[0], best[1], best[2], ang, size, side)","                found = (best[0], best[1], best[2], ang, size, side, ox, oy)"),
+    ("    sc, x, y, ang, size, side = found","    sc, x, y, ang, size, side, ox, oy = found"),
+    ]
+    for a,c in rep:
+        assert a in s, a
+        s=s.replace(a,c)
+    open('silk.py','w').write(s)
+    EOF
+    cp /tmp/work/w/board.kicad_pcb /tmp/work/s.kicad_pcb; python3 silk.py /tmp/work/s.kicad_pcb
+   -- result
+    U4    side T (114.14,142.83) ang 0 size 0.889 score 0.12
+    C15   side T (109.30,142.99) ang 0 size 0.635 score 0.07
+    R12   side R (110.41,145.59) ang 90 size 0.635 score 0.07
+    R13   side T (107.80,146.37) ang 0 size 0.635 score 0.27
+    R10   side R (110.01,148.18) ang 90 size 0.635 score 0.07
+    R11   side B (108.40,151.47) ang 0 size 0.635 score 0.12
+    R26   side L (110.39,150.40) ang 90 size 0.635 score 0.07
+    TVS2  side L (104.58,146.61) ang 0 size 0.635 score 0.07
+    TVS3  side B (106.30,150.45) ang 0 size 0.635 score 0.12
+    TVS1  side L (101.22,151.00) ang 90 size 0.635 score 0.07
+    C16   side B (112.90,151.01) ang 0 size 0.635 score 0.30
+    C13   side B (114.00,153.26) ang 0 size 0.55 score 0.72
+    L1    side B (117.00,153.48) ang 0 size 0.635 score 0.12
+    C11   side T (106.55,151.49) ang 0 size 0.635 score 0.65
+    C2    side T (96.60,160.08) ang 0 size 0.889 score 0.07
+
+== STEP 69: Bash  Render silkscreen close-up
+    cat > view_silk.sh <<'EOF'
+    #!/bin/bash
+    # view_silk.sh board out.png x0 y0 x1 y1
+    kicad-cli pcb export svg --mode-single --layers F.SilkS,F.Mask,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o /tmp/work/r/silk.svg $1 >/dev/null 2>&1
+    rsvg-convert -h 8000 -b white /tmp/work/r/silk.svg -o /tmp/work/r/silk_big.png
+    python3 -c "
+    from PIL import Image
+    import sys
+    x0,y0,x1,y1=map(float,sys.argv[2:6])
+    im=Image.open('/tmp/work/r/silk_big.png'); s=im.size[1]/80.254
+    im.crop((int((x0-90.023)*s),int((y0-90.023)*s),int((x1-90.023)*s),int((y1-90.023)*s))).resize((1400,int(1400*(y1-y0)/(x1-x0)))).save(sys.argv[1])
+    " $2 $3 $4 $5 $6
+    EOF
+    chmod +x view_silk.sh; ./view_silk.sh /tmp/work/s.kicad_pcb /tmp/work/r/silk_crop.png 98 141 118.3 155
+
+== STEP 70: Read  /tmp/work/r/silk_crop.png
+    {
+      "file_path": "/tmp/work/r/silk_crop.png"
+    }
+   -- result
+    (Bash completed with no output)
+   -- result
+    [image]
+
+== MODEL SAYS
+    Labels now sit beside their parts; fixing a few remaining crowded ones (C11/R11 run together, C13 offset).
+
+== STEP 71: Bash  Debug what blocks C13 label
+    python3 - <<'EOF'
+    import pcbnew
+    exec(open('silk.py').read().split("BODY = {}")[0].replace("b = pcbnew.LoadBoard(sys.argv[1])","b = pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')"))
+    fp=b.FindFootprintByReference('C13'); f=fp.Reference()
+    f.SetTextSize(pcbnew.VECTOR2I(mm(0.55),mm(0.55))); f.SetTextThickness(mm(0.099)); f.SetTextAngleDegrees(0)
+    f.SetPosition(pcbnew.VECTOR2I(mm(115.4),mm(153.35)))
+    tb=trect(f); print(tb)
+    print([q for q in obst if hit(tb,q)])
+    EOF
+   -- result
+    (114.656451, 152.999792, 116.143547, 153.648792)
+    []
+
+== STEP 72: Bash  Inspect C13 body extents
+    python3 - <<'EOF'
+    import pcbnew
+    src=open('silk.py').read().split("BODY = {}")[0].replace("b = pcbnew.LoadBoard(sys.argv[1])","b = pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')")
+    exec(src)
+    fp=b.FindFootprintByReference('C13')
+    rs = [rect(p.GetBoundingBox()) for p in fp.Pads()]
+    rs += [rect(g.GetBoundingBox()) for g in fp.GraphicalItems() if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT"]
+    bx=union(rs); print(bx)
+    print([ (g.GetClass(), rect(g.GetBoundingBox())) for g in fp.GraphicalItems() if g.GetLayer()==pcbnew.F_SilkS])
+    EOF
+   -- result
+    (114.511, 150.103, 116.289, 152.897)
+    [('PCB_SHAPE', (114.511, 150.865, 114.765, 152.135)), ('PCB_SHAPE', (116.035, 150.865, 116.289, 152.135))]
+
+== STEP 73: Bash  Debug C13 label search in context
+    sed 's/                    if any(hit(tb, q) for q in obst):/                    if ref == "C13" and size == 0.55 and side == "B" and s == 0 and k in (2, 3):\n                        print("DBG", d, tb, [q for q in obst if hit(tb, q)])\n                    if any(hit(tb, q) for q in obst):/' silk.py > /tmp/work/silkdbg.py && cp /tmp/work/w/board.kicad_pcb /tmp/work/s2.kicad_pcb && python3 /tmp/work/silkdbg.py /tmp/work/s2.kicad_pcb | grep -E "DBG|C13"
+   -- result
+    DBG 0.12000000000000001 (114.642452, 153.017, 116.157548, 153.69400000000002) [(100.154, 153.66899999999998, 116.508, 154.02300000000002), (116.154, 153.66899999999998, 116.508, 159.793), (100.2, 153.67, 116.5, 176.0)]
+    DBG 0.17 (114.642452, 153.06699999999998, 116.157548, 153.744) [(100.154, 153.66899999999998, 116.508, 154.02300000000002), (116.154, 153.66899999999998, 116.508, 159.793), (100.2, 153.67, 116.5, 176.0)]
+    C13   side B (114.00,153.26) ang 0 size 0.55 score 0.72
+
+== STEP 74: Bash  Allow 0.508 text, re-run placer, render
+    python3 - <<'EOF'
+    s=open('silk.py').read()
+    rep=[('sizes = [BIG.get(ref, 0.635), 0.55] if','sizes = [0.635, 0.55, 0.508] if'),
+    ('"C11": [("T", 0), ("L", 90)],','"C11": [("L", 90), ("R", 90), ("T", 0)],'),
+    ('''        if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT":
+                obst.append(rect(g.GetBoundingBox(), 0.05))''','''        if g.GetLayer() == pcbnew.F_SilkS and g.GetClass() != "PCB_TEXT":
+                obst.append(rect(g.GetBoundingBox(), 0.03 if fp.GetReference() == "LAN_CON1" else 0.08))'''),
+    ]
+    for a,c in rep:
+        assert a in s, a
+        s=s.replace(a,c)
+    open('silk.py','w').write(s)
+    EOF
+    cp /tmp/work/w/board.kicad_pcb /tmp/work/s.kicad_pcb; python3 silk.py /tmp/work/s.kicad_pcb && ./view_silk.sh /tmp/work/s.kicad_pcb /tmp/work/r/silk_crop.png 98 141 118.3 155
+
+== STEP 75: Read  /tmp/work/r/silk_crop.png
+    {
+      "file_path": "/tmp/work/r/silk_crop.png"
+    }
+   -- result
+    U4    side T (114.14,142.83) ang 0 size 0.889 score 0.12
+    C15   side T (109.30,142.94) ang 0 size 0.635 score 0.12
+    R12   side R (110.46,145.59) ang 90 size 0.635 score 0.12
+    R13   side T (107.80,146.37) ang 0 size 0.635 score 0.27
+    R10   side R (110.06,148.18) ang 90 size 0.635 score 0.12
+    R11   side B (108.40,151.47) ang 0 size 0.635 score 0.12
+    R26   side L (110.34,150.40) ang 90 size 0.635 score 0.12
+    TVS2  side L (104.53,146.61) ang 0 size 0.635 score 0.12
+    TVS3  side B (106.30,150.45) ang 0 size 0.635 score 0.12
+    TVS1  side L (101.16,151.00) ang 90 size 0.635 score 0.12
+    C16   side B (112.90,151.26) ang 0 size 0.635 score 0.55
+    C13   side B (114.00,153.26) ang 0 size 0.55 score 0.72
+    L1    side B (117.00,153.48) ang 0 size 0.635 score 0.12
+    C11   side L (104.99,152.80) ang 90 size 0.635 score 0.67
+    C2    side T (96.60,160.03) ang 0 size 0.889 score 0.12
+   -- result
+    [image]
+
+== STEP 76: Bash  Choose best size per side, re-run placer
+    python3 - <<'EOF'
+    s=open('silk.py').read()
+    old='''            if best is not None and best[0] < 1.0:
+                    found = (best[0], best[1], best[2], ang, size, side, ox, oy)
+                    break
+            if found:
+                break'''
+    new='''            if best is not None:
+                    cand = (best[0] + 0.25 * sizes.index(size), best[1], best[2], ang, size, side, ox, oy)
+                    if found is None or cand[0] < found[0]:
+                        found = cand
+            if found and found[0] < 1.0:
+                break'''
+    assert old in s
+    s=s.replace(old,new)
+    open('silk.py','w').write(s)
+    EOF
+    grep -n "found" silk.py | head; cp /tmp/work/w/board.kicad_pcb /tmp/work/s.kicad_pcb; python3 silk.py /tmp/work/s.kicad_pcb | grep -E "C13|L1|C11|C16"
+   -- result
+    72:    found = None
+    108:                if found is None or cand[0] < found[0]:
+    109:                    found = cand
+    110:        if found and found[0] < 1.0:
+    112:    if not found:
+    115:    sc, x, y, ang, size, side, ox, oy = found
+    C16   side B (112.90,151.26) ang 0 size 0.635 score 0.55
+    C13   side B (115.40,153.33) ang 0 size 0.508 score 0.62
+    L1    side B (117.00,153.48) ang 0 size 0.635 score 0.12
+    C11   side L (104.99,152.80) ang 90 size 0.635 score 0.67
+
+== STEP 77: Bash  Full rebuild with DRC
+    bash build.sh 2>&1 | tail -5 && grep -A4 "^\[silk\|starved\|text_height" /tmp/work/w/drc.rpt | head -20
+   -- result
+    L1    side B (117.00,153.48) ang 0 size 0.635 score 0.12
+    C11   side L (104.99,152.80) ang 90 size 0.635 score 0.67
+    C2    side T (96.60,160.03) ang 0 size 0.889 score 0.12
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+
+== MODEL SAYS
+    DRC is clean (only the two expected warnings). Verifying the full report, then I'll look at the whole board before finalizing.
+
+== STEP 78: Bash  Summarize DRC report and check rules
+    cd /tmp/work/w && grep -E "^\*\*|Found" drc.rpt; grep -B1 -A6 "isolated_copper" drc.rpt | head -12; grep -A3 "lib_footprint" drc.rpt | head -4; diff <(python3 -c "import json;print(json.dumps(json.load(open('/tmp/work/w/board.kicad_pro'))['board']['design_settings'],sort_keys=True,indent=1))") <(python3 -c "import json;print(json.dumps(json.load(open('/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro'))['board']['design_settings'],sort_keys=True,indent=1))") && echo "pro design settings identical"
+   -- result
+    ** Drc report for board.kicad_pcb **
+    ** Created on 2026-12-10T10:31:40 **
+    ** Report includes: Errors, Warnings **
+    ** Found 17 DRC violations **
+    ** Found 0 unconnected pads **
+    ** Found 0 Footprint errors **
+    ** Ignored checks **
+    ** End of Report **
+    ** Found 17 DRC violations **
+    [isolated_copper]: Isolated copper fill
+        Local override; warning
+        @(118.1500 mm, 90.2964 mm): Zone [+3.3V] on In2.Cu, priority 0
+    [lib_footprint_issues]: The current configuration does not include the footprint library 'OLIMEX_RLC-FP'
+        Local override; warning
+        @(109.3000 mm, 144.0000 mm): Footprint C15
+    [lib_footprint_issues]: The current configuration does not include the footprint library 'OLIMEX_RLC-FP'
+    [lib_footprint_issues]: The current configuration does not include the footprint library 'OLIMEX_RLC-FP'
+        Local override; warning
+        @(109.3000 mm, 144.0000 mm): Footprint C15
+    [lib_footprint_issues]: The current configuration does not include the footprint library 'OLIMEX_RLC-FP'
+    pro design settings identical
+    Shell cwd was reset to /home/workdir
+
+== STEP 79: Bash  List project files and checksums
+    cd /home/workdir/project && ls -la && md5sum ESP32-PoE_Rev_M2.kicad_pro ESP32-PoE_Rev_M2.kicad_pcb /tmp/work/original.kicad_pcb
+   -- result
+    total 916
+    drwxr-xr-x 6 kicad kicad    192 Dec 10 10:01 .
+    drwxr-xr-x 4 kicad kicad    128 Dec 10 09:55 ..
+    -rw-r--r-- 1 kicad kicad 255823 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_pcb
+    -rw-r--r-- 1 kicad kicad   2303 Dec 10 09:30 ESP32-PoE_Rev_M2.kicad_prl
+    -rw-r--r-- 1 kicad kicad  15282 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_pro
+    -rw-r--r-- 1 kicad kicad 656101 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_sch
+    9cc18122cd54456afa45d87c4069cf53  ESP32-PoE_Rev_M2.kicad_pro
+    e670d2fe4cc56d398646ab2796769c98  ESP32-PoE_Rev_M2.kicad_pcb
+    e670d2fe4cc56d398646ab2796769c98  /tmp/work/original.kicad_pcb
+
+== STEP 80: Bash  Verify placement, lock, and nets
+    cd /home/workdir/scripts && python3 - <<'EOF'
+    import pcbnew
+    o=pcbnew.LoadBoard('/tmp/work/original.kicad_pcb'); n=pcbnew.LoadBoard('/tmp/work/w/board.kicad_pcb')
+    eb=n.GetBoardEdgesBoundingBox()
+    for fp in n.GetFootprints():
+        ofp=o.FindFootprintByReference(fp.GetReference())
+        cb=fp.GetBoundingBox(False)
+        inside=eb.Contains(fp.GetPosition())
+        nets_same=all(p.GetNetname()==q.GetNetname() for p,q in zip(fp.Pads(),ofp.Pads()))
+        print(f"{fp.GetReference():9s} pos=({pcbnew.ToMM(fp.GetPosition().x):.3f},{pcbnew.ToMM(fp.GetPosition().y):.3f}) rot={fp.GetOrientationDegrees():.0f} locked={fp.IsLocked()} inside={inside} nets_same={nets_same} moved={fp.GetPosition()!=ofp.GetPosition()}")
+    print("zones", len(list(n.Zones())), len(list(o.Zones())))
+    EOF
+   -- result
+    10:31:59: Debug: Adding duplicate image handler for 'PNG file'
+    10:31:59: Debug: Adding duplicate image handler for 'JPEG file'
+    10:31:59: Debug: Adding duplicate image handler for 'TIFF file'
+    10:31:59: Debug: Adding duplicate image handler for 'GIF file'
+    10:31:59: Debug: Adding duplicate image handler for 'PNM file'
+    10:31:59: Debug: Adding duplicate image handler for 'PCX file'
+    10:31:59: Debug: Adding duplicate image handler for 'IFF file'
+    10:31:59: Debug: Adding duplicate image handler for 'Windows icon file'
+    10:31:59: Debug: Adding duplicate image handler for 'Windows cursor file'
+    10:31:59: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    10:31:59: Debug: Adding duplicate image handler for 'TGA file'
+    10:31:59: Debug: Adding duplicate image handler for 'XPM file'
+    C15       pos=(109.300,144.000) rot=0 locked=False inside=True nets_same=True moved=True
+    C16       pos=(113.350,150.000) rot=0 locked=False inside=True nets_same=True moved=True
+    L1        pos=(117.000,151.200) rot=-90 locked=False inside=True nets_same=True moved=True
+    R13       pos=(107.500,147.624) rot=90 locked=False inside=True nets_same=True moved=True
+    LAN_CON1  pos=(108.331,164.846) rot=0 locked=True inside=True nets_same=True moved=False
+    C2        pos=(96.600,161.946) rot=0 locked=False inside=True nets_same=True moved=True
+    R10       pos=(109.000,148.176) rot=-90 locked=False inside=True nets_same=True moved=True
+    C11       pos=(106.700,153.000) rot=180 locked=False inside=True nets_same=True moved=True
+    R12       pos=(109.400,145.592) rot=-90 locked=False inside=True nets_same=True moved=True
+    R11       pos=(108.400,150.208) rot=90 locked=False inside=True nets_same=True moved=True
+    TVS2      pos=(106.300,146.608) rot=-90 locked=False inside=True nets_same=True moved=True
+    TVS3      pos=(106.300,149.192) rot=90 locked=False inside=True nets_same=True moved=True
+    TVS1      pos=(103.190,151.000) rot=90 locked=False inside=True nets_same=True moved=True
+    U4        pos=(114.300,146.350) rot=0 locked=False inside=True nets_same=True moved=True
+    R26       pos=(111.400,150.400) rot=-90 locked=False inside=True nets_same=True moved=True
+    C13       pos=(115.400,151.500) rot=90 locked=False inside=True nets_same=True moved=True
+    zones 12 12
+
+== MODEL SAYS
+    Everything checks out. Copying the board into the project and re-running DRC there.
+
+== STEP 81: Bash  Install board in project and run final DRC
+    cp /tmp/work/w/board.kicad_pcb /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pcb && cd /home/workdir/project && kicad-cli pcb drc --refill-zones -o /tmp/work/final_drc.rpt ESP32-PoE_Rev_M2.kicad_pcb >/dev/null 2>&1; grep -E "^\[" /tmp/work/final_drc.rpt | sed 's/:.*//' | sort | uniq -c; grep "Found" /tmp/work/final_drc.rpt; md5sum ESP32-PoE_Rev_M2.kicad_pro; ls -la
+   -- result
+          1 [isolated_copper]
+         16 [lib_footprint_issues]
+    ** Found 17 DRC violations **
+    ** Found 0 unconnected pads **
+    ** Found 0 Footprint errors **
+    9cc18122cd54456afa45d87c4069cf53  ESP32-PoE_Rev_M2.kicad_pro
+    total 984
+    drwxr-xr-x 6 kicad kicad    192 Dec 10 10:32 .
+    drwxr-xr-x 4 kicad kicad    128 Dec 10 09:55 ..
+    -rw-r--r-- 1 kicad kicad 304603 Dec 10 10:32 ESP32-PoE_Rev_M2.kicad_pcb
+    -rw-r--r-- 1 kicad kicad   2303 Dec 10 09:30 ESP32-PoE_Rev_M2.kicad_prl
+    -rw-r--r-- 1 kicad kicad  15282 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_pro
+    -rw-r--r-- 1 kicad kicad 656101 Dec 10 09:29 ESP32-PoE_Rev_M2.kicad_sch
+
+== MODEL SAYS
+    Board is installed and project DRC matches. Now the PNG renders, using the export commands you gave.
+
+== STEP 82: Bash  Export per-layer and combined SVGs, convert to PNG
+    mkdir -p /home/workdir/renders/layers && cd /home/workdir/renders && B=/home/workdir/project/ESP32-PoE_Rev_M2.kicad_pcb && kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/ $B 2>&1 | grep -v Debug; kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o all.svg $B 2>&1 | grep -v Debug; kicad-cli pcb export svg --mode-single --layers F.Cu,F.SilkS,F.Mask,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o front.svg $B 2>&1 | grep -v Debug; for f in layers/*.svg all.svg front.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done; ls -la . layers
+   -- result
+    Plotted to 'layers/ESP32-PoE_Rev_M2-F_Cu.svg'.
+    Plotted to 'layers/ESP32-PoE_Rev_M2-In1_Cu.svg'.
+    Plotted to 'layers/ESP32-PoE_Rev_M2-In2_Cu.svg'.
+    Plotted to 'layers/ESP32-PoE_Rev_M2-B_Cu.svg'.
+    Done.
+    Plotted to 'all.svg'.
+    Done.
+    Plotted to 'front.svg'.
+    Done.
+    .:
+    total 332
+    drwxr-xr-x  7 kicad kicad    224 Dec 10 10:32 .
+    drwxr-xr-x  5 kicad kicad    160 Dec 10 10:32 ..
+    -rw-r--r--  1 kicad kicad  56294 Dec 10 10:32 all.png
+    -rw-r--r--  1 kicad kicad  96740 Dec 10 10:32 all.svg
+    -rw-r--r--  1 kicad kicad  70776 Dec 10 10:32 front.png
+    -rw-r--r--  1 kicad kicad 109215 Dec 10 10:32 front.svg
+    drwxr-xr-x 10 kicad kicad    320 Dec 10 10:32 layers
+    
+    layers:
+    total 284
+    drwxr-xr-x 10 kicad kicad   320 Dec 10 10:32 .
+    drwxr-xr-x  7 kicad kicad   224 Dec 10 10:32 ..
+    -rw-r--r--  1 kicad kicad 32768 Dec 10 10:32 ESP32-PoE_Rev_M2-B_Cu.png
+    -rw-r--r--  1 kicad kicad 20080 Dec 10 10:32 ESP32-PoE_Rev_M2-B_Cu.svg
+    -rw-r--r--  1 kicad kicad 46462 Dec 10 10:32 ESP32-PoE_Rev_M2-F_Cu.png
+    -rw-r--r--  1 kicad kicad 50561 Dec 10 10:32 ESP32-PoE_Rev_M2-F_Cu.svg
+    -rw-r--r--  1 kicad kicad 36208 Dec 10 10:32 ESP32-PoE_Rev_M2-In1_Cu.png
+    -rw-r--r--  1 kicad kicad 35380 Dec 10 10:32 ESP32-PoE_Rev_M2-In1_Cu.svg
+    -rw-r--r--  1 kicad kicad 36898 Dec 10 10:32 ESP32-PoE_Rev_M2-In2_Cu.png
+    -rw-r--r--  1 kicad kicad 18163 Dec 10 10:32 ESP32-PoE_Rev_M2-In2_Cu.svg
+
+== STEP 83: Read  /home/workdir/renders/layers/ESP32-PoE_Rev_M2-F_Cu.png
+    {
+      "file_path": "/home/workdir/renders/layers/ESP32-PoE_Rev_M2-F_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 84: Read  /home/workdir/renders/layers/ESP32-PoE_Rev_M2-B_Cu.png
+    {
+      "file_path": "/home/workdir/renders/layers/ESP32-PoE_Rev_M2-B_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 85: Bash  Create high-res close-up crops per layer
+    mkdir -p closeups && for f in layers/ESP32-PoE_Rev_M2-F_Cu layers/ESP32-PoE_Rev_M2-B_Cu layers/ESP32-PoE_Rev_M2-In1_Cu layers/ESP32-PoE_Rev_M2-In2_Cu all front; do rsvg-convert -h 8000 -b white $f.svg -o /tmp/work/r/big.png; python3 -c "
+    from PIL import Image
+    import sys,os
+    im=Image.open('/tmp/work/r/big.png'); s=im.size[1]/80.254
+    x0,y0,x1,y1=92.0,141.0,118.4,166.0
+    c=im.crop((int((x0-90.023)*s),int((y0-90.023)*s),int((x1-90.023)*s),int((y1-90.023)*s)))
+    c=c.resize((1500,int(1500*c.size[1]/c.size[0])),Image.LANCZOS)
+    name=os.path.basename(sys.argv[1]).replace('ESP32-PoE_Rev_M2-','')
+    c.save('closeups/'+name+'.png'); print('closeups/'+name+'.png', c.size)
+    " $f; done
+
+== STEP 86: Read  /home/workdir/renders/closeups/front.png
+    {
+      "file_path": "/home/workdir/renders/closeups/front.png"
+    }
+
+== STEP 87: Read  /home/workdir/renders/closeups/In1_Cu.png
+    {
+      "file_path": "/home/workdir/renders/closeups/In1_Cu.png"
+    }
+   -- result
+    closeups/F_Cu.png (1500, 1420)
+    closeups/B_Cu.png (1500, 1420)
+    closeups/In1_Cu.png (1500, 1420)
+    closeups/In2_Cu.png (1500, 1420)
+    closeups/all.png (1500, 1420)
+    closeups/front.png (1500, 1420)
+   -- result
+    [image]
+   -- result
+    [image]
+
+== STEP 88: Bash  DRC the original board for baseline warnings
+    mkdir -p /tmp/work/o && cp /tmp/work/original.kicad_pcb /tmp/work/o/x.kicad_pcb && cp /home/workdir/project/ESP32-PoE_Rev_M2.kicad_pro /tmp/work/o/x.kicad_pro && kicad-cli pcb drc --refill-zones -o /tmp/work/o/drc.rpt /tmp/work/o/x.kicad_pcb >/dev/null 2>&1; grep -E "^\[" /tmp/work/o/drc.rpt | sed 's/:.*//' | sort | uniq -c; grep -A3 isolated /tmp/work/o/drc.rpt | head -4
+   -- result
+          4 [isolated_copper]
+         16 [lib_footprint_issues]
+         43 [unconnected_items]
+    [isolated_copper]: Isolated copper fill
+        Local override; warning
+        @(118.1500 mm, 90.2964 mm): Zone [GND] on F.Cu, priority 1
+    [isolated_copper]: Isolated copper fill
+
+== MODEL SAYS
+    All 15 parts are placed and routed on the board in `project/ESP32-PoE_Rev_M2.kicad_pcb`. The final DRC, run in the project folder with the project's own rules, shows 0 errors and 0 unconnected pads.
+    
+    **Placement and routing**
+    - LAN_CON1 has not moved and is still locked. All 15 parts are inside the outline, and every pad has the same net it had in the original file.
+    - U4 sits at the right of the connector, over solid ground on In1. I moved it there because my first position put it over the holes in the ground plane.
+    - The four signal pairs (TD±, RD±) run side by side at 0.2 mm to U4 pins 28–31. The connector and U4 have the RD pins in opposite order, so RD− drops to B.Cu for one short stretch with a via pair.
+    - TVS1 sits right above the connector and TVS2/TVS3 are in a column next to the pairs. R10–R13 sit between the pairs, and R26 is next to U4's bias pin.
+    - The connector's centre-tap net (RCT) runs along a trunk at the bottom to C13, C16, C11 and L1. It also has a B.Cu link to C15 and R12 at the top. L1 is fed from +3.3VLAN along the right edge.
+    - The two shield tabs are joined on B.Cu, with C2 to ground left of the connector.
+    - The result is 76 track segments and 10 vias.
+    
+    **DRC warnings left (17, none are errors)**
+    - 1 isolated copper: the +3.3V plane on In2 connects to nothing, because no part on this board uses +3.3V. The original file had this warning too.
+    - 16 footprint-library warnings: the `OLIMEX_RLC-FP` library isn't set up in this environment. The original file also had all 16.
+    
+    **Other changes to know about**
+    - I moved and shrank the silkscreen reference labels of the 15 parts (0.508–0.635 mm text for the small ones) so that none sit on pads and each is next to its own part.
+    - Only the `.kicad_pcb` changed. I checked that the `.kicad_pro` is byte-for-byte identical.
+    
+    **Renders** (in `/home/workdir/renders/`)
+    - **One per copper layer, with the board outline:** `layers/ESP32-PoE_Rev_M2-F_Cu.png`, `-In1_Cu.png`, `-In2_Cu.png`, `-B_Cu.png`, made with your export and `rsvg-convert -h 1500 -b white` commands.
+    - **Combined views:**
+      - `all.png`: F.Cu, B.Cu and front silkscreen.
+      - `front.png`: front copper, silkscreen and solder mask.
+    - **Close-ups:** in `closeups/`, one image of the populated corner for each of the above.
+    
+    The scripts that produce this board from the original file are in `/home/workdir/scripts/`. Run `build.sh` to rebuild it and check it with DRC.
+
+== FINISHED: success, 93 turns, 64.8 minutes

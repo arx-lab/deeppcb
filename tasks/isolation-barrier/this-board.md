@@ -1,0 +1,29 @@
+The circuit is an isolated 5 V supply. DCDC1 (Mornsun F0505S-2WR2, a single-row through-hole module, 5 V in, 5 V out, 2 W) takes `/5V_DCDC` and its return `Earth` on the Power-over-Ethernet side and gives `+5VP` and `GND` on the logic side. No signal crosses the barrier here: DCDC1 carries power only.
+
+The two sides. The PoE side is the nets `/5V_DCDC` and `Earth`; its parts are the input bypass capacitor C26 (470 µF, 10 V, through-hole) and the input TVS diode D11 (SMBJ5.0A), each from `/5V_DCDC` to `Earth`. The logic side is the nets `+5VP` and `GND`; its parts are the output bypass capacitor C19 (22 µF, 0603), the load resistor R1 (10 kΩ) and the TVS diode D8 (SMBJ6.0A, marked not fitted), each from `+5VP` to `GND`. The bridging parts are DCDC1, the capacitor C23 (1 nF, 3 kV, size 1808, from `GND` to `Earth`) and the capacitor C20 (the same part, marked not fitted, from `+5VP` to `/5V_DCDC`). These four nets are the nets in scope. Every pad has a net.
+
+The anchor is DCDC1, on the front at (108.33, 153.16), turned 180°. Its pads are through-hole pads of 1.524 mm on all four copper layers (pad 1 square, the others round), in one row at y = 153.16: pad 1 (`/5V_DCDC`) at x = 115.95, pad 2 (`Earth`) at 113.41, pad 4 (`GND`) at 108.33, pad 5 (`GND`) at 105.79, pad 6 (`+5VP`) at 103.25 and pad 7 (`+5VP`) at 100.71. The footprint is a universal one: pads 4 and 6 are extra pads on the nets of pads 5 and 7. The module's body, as the footprint draws it, covers x 98.58 to 118.08 and y 147.16 to 154.16.
+
+Planes on the starting board. `GND` planes lie on F.Cu, In1.Cu and B.Cu, and a `+3.3V` plane lies on In2.Cu. All four are on the logic side only and end at the same line, the gap's logic-side edge: they have no copper in the gap or on the PoE side. Near the parts that edge is y = 146.24 from the right-hand board edge to x = 110.7, then x = 109.12 from y = 147.8 to y = 153.7, then y = 153.92 along the lower edge of pads 4 to 6 to x = 102.62, then a diagonal to (97.04, 159.5), then x = 97.04 down to y = 172.3. No part on this board is on `+3.3V`, so that plane joins nothing. It is not one of the four nets in scope, and no gate measures to it. The planes join pads through thermal reliefs and keep 0.254 mm from other copper.
+
+The gap. The board file marks it with rule areas on all four copper layers that keep zone fills out; tracks, vias and pads are allowed in them, so only the layout keeps them out. The given planes end at its logic-side edge. Near the parts the gap runs as a band:
+
+- under DCDC1, between x = 109.12 and x = 112.65 (3.53 mm wide), from y = 147.8 down to y = 153.8;
+- from the top of that stretch to the right-hand board edge, between y = 146.2 and y = 149.85, above pads 1 and 2;
+- from under DCDC1 to the left, between y = 153.92 and y = 157.86 (3.94 mm), from x = 110.9 to x = 103.8;
+- then diagonally down to the left, 3.59 mm wide, and down the board between x = 97.04 and x = 100.57 (3.53 mm), from y = 161 to y = 171;
+- beyond y = 171 it turns toward the RJ45 end of the board and narrows to 3.4 mm and then to about 3.0 mm.
+
+The logic side is the side of DCDC1's pads 4 to 7: above and to the left of the band. The PoE side is the side of pads 1 and 2: the area to the right of x = 112.65 below y = 149.85, and below and to the right of the band further down.
+
+The stackup in the board file gives four copper layers, 35 µm on F.Cu and B.Cu and 17 µm on In1.Cu and In2.Cu, with 0.127 mm of prepreg under each outer layer and a 1.2 mm FR4 core between the inner layers. Neither the board nor the schematic states a working voltage across the barrier, a safety standard or the laminate's tracking index, so no clearance or creepage figure follows from the board. The project's own claim, 3000 V DC for the converter, is a test voltage and not a distance.
+
+Figures the gates use:
+
+- P2, the bypass capacitors (the published layout's figures, pad edge to pad edge). In the published layout C26's pad 1 is 3.56 mm from DCDC1's pad 1, and C19's pad 1 is 0.38 mm from DCDC1's pad 6. P2 uses the larger, 3.56 mm, for both capacitors: C26's `/5V_DCDC` pad to pad 1, and C19's `+5VP` pad to pad 6 or pad 7, whichever is nearer. C26 is a bulk capacitor (470 µF electrolytic); C19 is a ceramic capacitor. For a bulk capacitor behind another part P2 uses 15.28 mm: the published 3.56 mm, plus the length of D11's footprint (6.13 mm, pads and courtyard) and of the footprint of a capacitor across the barrier, C20 or C23 (5.59 mm), the parts that may stand at the converter's input pins. On `/5V_DCDC` the parts that can stand between are D11 and C20.
+- R1, the strips (from the footprints). Under DCDC1: from the edge of pad 4 at x = 109.09 to the edge of pad 2 at x = 112.65, over the depth of the body, y 147.16 to 154.16. Under C20 and under C23: the rectangle between the facing edges of the part's two pads, 3.556 mm long and as wide as the pads, 2.03 mm; it goes where the part is placed. The given planes reach 0.70 mm into the upper left corner of DCDC1's strip, above y = 147.8. That is as given and is not judged. Along the strip's two long edges the rule areas let a zone fill reach up to 0.03 mm into it, which R1 does not count.
+- R2, the distance (from the footprints). DCDC1's pads 2 and 4 are 1.524 mm pads on centres 5.08 mm apart: 3.556 mm edge to edge. The pads of C20 and of C23 are 1.016 mm long on centres 4.572 mm apart: also 3.556 mm. The R2 figure is 3.556 mm. Measure it with pcbnew: every pad, track, via and zone fill of `/5V_DCDC` and `Earth` as polygons against every one of `+5VP` and `GND`, the given `GND` planes included, on all layers together.
+
+High current: no path on this board carries high current. The converter is a 2 W part, which is 0.4 A at 5 V. The High current gate is NA.
+
+No gate of these criteria is NA on this board.

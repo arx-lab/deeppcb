@@ -1,0 +1,3049 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `jetson-nano-baseboard.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 17 parts.
+    
+    One part, J11, is placed and locked: leave it where it is. The other 16 parts stand in rows below the board outline:
+    
+    C48, C50, C53, C54, D6, D7, IC7, J15, R103, R104, R105, R106, R107, R108, R109, R110
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-fable-5-2, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== STEP 1: Bash  List project files and check KiCad tools
+    ls -la && ls -la project/ && which kicad-cli && kicad-cli --version && python3 -c "import pcbnew; print(pcbnew.Version())"
+   -- result
+    total 8
+    drwxr-xr-x  3 kicad kicad   96 Dec 10 08:02 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x 13 kicad kicad  416 Dec 10 08:02 project
+    total 5504
+    drwxr-xr-x 13 kicad kicad     416 Dec 10 08:02 .
+    drwxr-xr-x  3 kicad kicad      96 Dec 10 08:02 ..
+    -rw-r--r--  1 kicad kicad   11358 Dec 10 08:02 LICENSE
+    -rw-r--r--  1 kicad kicad  530736 Dec 10 08:02 csi.kicad_sch
+    -rw-r--r--  1 kicad kicad  622823 Dec 10 08:02 display.kicad_sch
+    -rw-r--r--  1 kicad kicad  221479 Dec 10 08:02 id-serial.kicad_sch
+    -rw-r--r--  1 kicad kicad  392113 Dec 10 08:02 interfaces.kicad_sch
+    -rw-r--r--  1 kicad kicad 1629124 Dec 10 08:02 jetson-nano-baseboard.kicad_pcb
+    -rw-r--r--  1 kicad kicad   17865 Dec 10 08:02 jetson-nano-baseboard.kicad_pro
+    -rw-r--r--  1 kicad kicad  194146 Dec 10 08:02 jetson-nano-baseboard.kicad_sch
+    -rw-r--r--  1 kicad kicad  563136 Dec 10 08:02 som.kicad_sch
+    -rw-r--r--  1 kicad kicad  751647 Dec 10 08:02 supply.kicad_sch
+    -rw-r--r--  1 kicad kicad  677195 Dec 10 08:02 usb-debug.kicad_sch
+    /usr/bin/kicad-cli
+    10.0.8
+    10.0.8
+
+== STEP 2: Bash  Inspect board contents with pcbnew
+    mkdir -p scripts && cat > scripts/inspect.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    print("layers:", [b.GetLayerName(l) for l in b.GetEnabledLayers().Seq() if pcbnew.IsCopperLayer(l)])
+    bb = b.GetBoardEdgesBoundingBox()
+    print("edge bbox", pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()), pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom()))
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        bbx = fp.GetBoundingBox(False)
+        print(fp.GetReference(), fp.GetValue(), fp.GetFPID().GetUniStringLibItemName(), "pos", pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), "rot", fp.GetOrientationDegrees(), "layer", b.GetLayerName(fp.GetLayer()), "locked", fp.IsLocked(), "bbox", pcbnew.ToMM(bbx.GetWidth()), pcbnew.ToMM(bbx.GetHeight()), "npads", len(fp.Pads()))
+    print("tracks", len(b.GetTracks()))
+    print("zones", len(b.Zones()))
+    for z in b.Zones():
+        print(" zone", z.GetNetname(), b.GetLayerName(z.GetLayer()), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "prio", z.GetAssignedPriority(), "filled", z.IsFilled(), "keepout", z.GetIsRuleArea(), z.GetBoundingBox().GetLeft()/1e6, z.GetBoundingBox().GetTop()/1e6, z.GetBoundingBox().GetRight()/1e6, z.GetBoundingBox().GetBottom()/1e6)
+    print("drawings", len(list(b.GetDrawings())))
+    for d in b.GetDrawings():
+        print(" ", d.GetClass(), b.GetLayerName(d.GetLayer()), d.GetBoundingBox().GetLeft()/1e6, d.GetBoundingBox().GetTop()/1e6, d.GetBoundingBox().GetRight()/1e6, d.GetBoundingBox().GetBottom()/1e6)
+    EOF
+    python3 scripts/inspect.py project/jetson-nano-baseboard.kicad_pcb
+   -- result
+    layers: ['F.Cu', 'B.Cu', 'In1_5V0_SYS_VIN.Cu', 'In2_SINGAL.Cu', 'In3_SIGNAL.Cu', 'In4_GND.Cu', 'In5_3V3_SYS_SIGNAL.Cu', 'In6_GND.Cu']
+    edge bbox 74.8984 74.84601 175.244 129.96603
+    C48 C_100n_0402 C_0402_1005Metric pos 75.8834 142.48103 rot 0.0 layer F.Cu locked False bbox 1.93 0.99 npads 2
+    C50 C_100n_0402 C_0402_1005Metric pos 79.3534 142.48103 rot 0.0 layer F.Cu locked False bbox 1.93 0.99 npads 2
+    C53 C_100n_0402 C_0402_1005Metric pos 82.8234 142.48103 rot 0.0 layer F.Cu locked False bbox 1.93 0.99 npads 2
+    C54 C_100n_0402 C_0402_1005Metric pos 86.2934 142.48103 rot 0.0 layer F.Cu locked False bbox 1.93 0.99 npads 2
+    D7 TPD4E05U06QDQARQ1 USON-10_2.5x1mm_P0.5mm pos 92.8134 143.51103 rot 0.0 layer F.Cu locked False bbox 1.65 3.049 npads 10
+    IC7 HD3SS3220RNH WQFN-30-1EP_4.6x2.6mm_P0.4mm pos 96.8034 144.61103 rot 0.0 layer F.Cu locked False bbox 3.25 5.25 npads 31
+    J11 USB-C_WE_632723300011 USB-C_Receptacle_WE_632723300011 pos 122.46 124.03 rot 0.0 layer F.Cu locked True bbox 9.85 13.145 npads 32
+    R104 R_0R_0402 R_0402_1005Metric pos 158.7384 149.27103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    R106 R_0R_0402 R_0402_1005Metric pos 165.6184 149.27103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    R107 R_0R_0402 R_0402_1005Metric pos 169.0584 149.27103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    R108 R_0R_0402 R_0402_1005Metric pos 172.4984 149.27103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    R109 R_0R_0402 R_0402_1005Metric pos 75.8684 169.81103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    R110 R_0R_0402 R_0402_1005Metric pos 79.3084 169.81103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    D6 TPD4E05U06QDQARQ1 USON-10_2.5x1mm_P0.5mm pos 89.6234 143.51103 rot 0.0 layer F.Cu locked False bbox 1.65 3.049 npads 10
+    R103 R_0R_0402 R_0402_1005Metric pos 155.2984 149.27103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    R105 R_0R_0402 R_0402_1005Metric pos 162.1784 149.27103 rot 0.0 layer F.Cu locked False bbox 1.9 0.99 npads 2
+    J15 Bus_DDR4_SODIMM_CUSTOM_Jetson-Nano-H9.2mm-socket TE_2309413 pos 113.9034 161.79103 rot 0.0 layer F.Cu locked False bbox 78.15 26.065 npads 264
+    tracks 0
+    zones 4
+     zone VIN In1_5V0_SYS_VIN.Cu ['In1_5V0_SYS_VIN.Cu'] prio 1 filled True keepout False 75.46886 75.41647 175.17354 129.39555
+     zone 5V0_SYS In1_5V0_SYS_VIN.Cu ['In1_5V0_SYS_VIN.Cu'] prio 0 filled True keepout False 75.46886 79.51065 168.9875 129.39557
+     zone GND In4_GND.Cu ['In4_GND.Cu'] prio 0 filled True keepout False 75.46886 75.41647 175.17354 129.39556
+     zone GND In6_GND.Cu ['In6_GND.Cu'] prio 100 filled True keepout False 75.48886 75.41647 175.19354 129.4
+    drawings 8
+      PCB_SHAPE Edge.Cuts 74.8984 74.84601 175.244 74.96601
+      PCB_SHAPE Edge.Cuts 74.8984 129.84601 132.3624 129.96601
+      PCB_SHAPE Edge.Cuts 74.8984 74.84601 75.0184 129.96603
+      PCB_SHAPE Edge.Cuts 132.2424 122.59 132.3624 129.96601
+      PCB_SHAPE Edge.Cuts 132.2424 122.59 141.062 122.71
+      PCB_SHAPE Edge.Cuts 140.942 122.59 141.062 129.96601
+      PCB_SHAPE Edge.Cuts 140.942 129.84601 175.244 129.96601
+      PCB_SHAPE Edge.Cuts 175.124 74.84601 175.244 129.96601
+
+== STEP 3: Bash  List nets and connected pads
+    cat > scripts/nets.py <<'EOF'
+    import pcbnew, sys
+    from collections import defaultdict
+    b = pcbnew.LoadBoard(sys.argv[1])
+    nets = defaultdict(list)
+    for fp in b.GetFootprints():
+        for p in fp.Pads():
+            n = p.GetNetname()
+            if n:
+                nets[n].append((fp.GetReference(), p.GetNumber()))
+    for n, l in sorted(nets.items()):
+        refs = set(r for r,_ in l)
+        print(n, len(l), "refs:", sorted(refs), l if len(l) < 14 else "")
+    EOF
+    python3 scripts/nets.py project/jetson-nano-baseboard.kicad_pcb
+   -- result
+    /USB/C_USBSS_RX1_N 4 refs: ['D6', 'J11', 'R104'] [('J11', 'B10'), ('R104', '2'), ('D6', '1'), ('D6', '10')]
+    /USB/C_USBSS_RX1_P 4 refs: ['D6', 'J11', 'R106'] [('J11', 'B11'), ('R106', '2'), ('D6', '2'), ('D6', '9')]
+    /USB/C_USBSS_RX2_N 4 refs: ['D7', 'J11', 'R109'] [('D7', '5'), ('D7', '6'), ('J11', 'A10'), ('R109', '2')]
+    /USB/C_USBSS_RX2_P 4 refs: ['D7', 'J11', 'R110'] [('D7', '4'), ('D7', '7'), ('J11', 'A11'), ('R110', '2')]
+    /USB/C_USBSS_RX6_N 2 refs: ['IC7', 'R108'] [('IC7', '10'), ('R108', '2')]
+    /USB/C_USBSS_RX6_P 2 refs: ['IC7', 'R107'] [('IC7', '9'), ('R107', '2')]
+    /USB/C_USBSS_TX1_N 4 refs: ['C50', 'D6', 'J11'] [('C50', '2'), ('J11', 'A3'), ('D6', '5'), ('D6', '6')]
+    /USB/C_USBSS_TX1_P 4 refs: ['C48', 'D6', 'J11'] [('C48', '2'), ('J11', 'A2'), ('D6', '4'), ('D6', '7')]
+    /USB/C_USBSS_TX2_N 4 refs: ['C54', 'D7', 'J11'] [('C54', '2'), ('D7', '1'), ('D7', '10'), ('J11', 'B3')]
+    /USB/C_USBSS_TX2_P 4 refs: ['C53', 'D7', 'J11'] [('C53', '2'), ('D7', '2'), ('D7', '9'), ('J11', 'B2')]
+    /USB/C_USBSS_TX6_N 2 refs: ['IC7', 'R105'] [('IC7', '7'), ('R105', '2')]
+    /USB/C_USBSS_TX6_P 2 refs: ['IC7', 'R103'] [('IC7', '6'), ('R103', '2')]
+    /USB/USBSS_RX1_N 2 refs: ['IC7', 'R104'] [('IC7', '14'), ('R104', '1')]
+    /USB/USBSS_RX1_P 2 refs: ['IC7', 'R106'] [('IC7', '15'), ('R106', '1')]
+    /USB/USBSS_RX2_N 2 refs: ['IC7', 'R109'] [('IC7', '18'), ('R109', '1')]
+    /USB/USBSS_RX2_P 2 refs: ['IC7', 'R110'] [('IC7', '19'), ('R110', '1')]
+    /USB/USBSS_TX1_N 2 refs: ['C48', 'IC7'] [('C48', '1'), ('IC7', '16')]
+    /USB/USBSS_TX1_P 2 refs: ['C50', 'IC7'] [('C50', '1'), ('IC7', '17')]
+    /USB/USBSS_TX2_N 2 refs: ['C53', 'IC7'] [('C53', '1'), ('IC7', '20')]
+    /USB/USBSS_TX2_P 2 refs: ['C54', 'IC7'] [('C54', '1'), ('IC7', '21')]
+    GND 86 refs: ['D6', 'D7', 'IC7', 'J11', 'J15'] 
+    USB1_D_N 3 refs: ['J11', 'J15'] [('J11', 'A7'), ('J11', 'B7'), ('J15', '115')]
+    USB1_D_P 3 refs: ['J11', 'J15'] [('J11', 'A6'), ('J11', 'B6'), ('J15', '117')]
+    USBSS_RX6_N 2 refs: ['J15', 'R108'] [('R108', '1'), ('J15', '161')]
+    USBSS_RX6_P 2 refs: ['J15', 'R107'] [('R107', '1'), ('J15', '163')]
+    USBSS_TX6_N 2 refs: ['J15', 'R105'] [('R105', '1'), ('J15', '166')]
+    USBSS_TX6_P 2 refs: ['J15', 'R103'] [('R103', '1'), ('J15', '168')]
+
+== STEP 4: Bash  Show project design rules and net classes
+    python3 - <<'EOF'
+    import json
+    p = json.load(open('project/jetson-nano-baseboard.kicad_pro'))
+    print(json.dumps(p['board']['design_settings']['rules'], indent=1))
+    print(json.dumps(p['net_settings'], indent=1))
+    print(json.dumps({k:v for k,v in p['board']['design_settings'].items() if k not in ('rules','rule_severities','drc_exclusions')}, indent=1)[:4000])
+    print(json.dumps(p['board']['design_settings'].get('rule_severities'), indent=1))
+    EOF
+    ls project; ls project/*.kicad_dru 2>/dev/null
+   -- result
+    Exit code 2
+    {
+     "allow_blind_buried_vias": false,
+     "allow_microvias": false,
+     "max_error": 0.005,
+     "min_clearance": 0.0,
+     "min_connection": 0.0,
+     "min_copper_edge_clearance": 0.127,
+     "min_groove_width": 0.0,
+     "min_hole_clearance": 0.25,
+     "min_hole_to_hole": 0.25,
+     "min_microvia_diameter": 0.2,
+     "min_microvia_drill": 0.1,
+     "min_resolved_spokes": 2,
+     "min_silk_clearance": 0.0,
+     "min_text_height": 0.8,
+     "min_text_thickness": 0.08,
+     "min_through_hole_diameter": 0.15,
+     "min_track_width": 0.1,
+     "min_via_annular_width": 0.05,
+     "min_via_diameter": 0.4,
+     "solder_mask_to_copper_clearance": 0.0,
+     "use_height_for_length_calcs": true
+    }
+    {
+     "classes": [
+      {
+       "bus_width": 12,
+       "clearance": 0.125,
+       "diff_pair_gap": 0.125,
+       "diff_pair_via_gap": 0.25,
+       "diff_pair_width": 0.138,
+       "line_style": 0,
+       "microvia_diameter": 0.3,
+       "microvia_drill": 0.1,
+       "name": "Default",
+       "pcb_color": "rgba(0, 0, 0, 0.000)",
+       "priority": 2147483647,
+       "schematic_color": "rgba(0, 0, 0, 0.000)",
+       "track_width": 0.125,
+    ... (256 more lines; use --full)
+
+== STEP 5: Bash  Show PCB file header and setup
+    head -c 6000 project/jetson-nano-baseboard.kicad_pcb; grep -n "(net_class\|(net \"" project/jetson-nano-baseboard.kicad_pcb | head -50
+   -- result
+    (kicad_pcb
+    	(version 20260206)
+    	(generator "pcbnew")
+    	(generator_version "10.0")
+    	(general
+    		(thickness 1.599998)
+    		(legacy_teardrops no)
+    	)
+    	(paper "A4")
+    	(title_block
+    		(date "2024-03-26")
+    		(rev "1.6.3")
+    		(company "Antmicro Ltd")
+    		(comment 1 "www.antmicro.com")
+    	)
+    	(layers
+    		(0 "F.Cu" signal)
+    		(4 "In1.Cu" signal "In1_5V0_SYS_VIN.Cu")
+    		(6 "In2.Cu" signal "In2_SINGAL.Cu")
+    		(8 "In3.Cu" signal "In3_SIGNAL.Cu")
+    		(10 "In4.Cu" power "In4_GND.Cu")
+    		(12 "In5.Cu" mixed "In5_3V3_SYS_SIGNAL.Cu")
+    		(14 "In6.Cu" power "In6_GND.Cu")
+    		(2 "B.Cu" signal)
+    		(9 "F.Adhes" user "F.Adhesive")
+    		(11 "B.Adhes" user "B.Adhesive")
+    		(13 "F.Paste" user)
+    		(15 "B.Paste" user)
+    		(5 "F.SilkS" user "F.Silkscreen")
+    		(7 "B.SilkS" user "B.Silkscreen")
+    		(1 "F.Mask" user)
+    		(3 "B.Mask" user)
+    		(17 "Dwgs.User" user "User.Drawings")
+    		(19 "Cmts.User" user "User.Comments")
+    		(21 "Eco1.User" user "User.Eco1")
+    		(23 "Eco2.User" user "User.Eco2")
+    		(25 "Edge.Cuts" user)
+    		(27 "Margin" user)
+    		(31 "F.CrtYd" user "F.Courtyard")
+    		(29 "B.CrtYd" user "B.Courtyard")
+    ... (300 more lines; use --full)
+
+== STEP 6: Bash  Render initial board to PNG
+    mkdir -p work/layers0 && kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,Edge.Cuts,F.SilkS,F.Fab,F.CrtYd,B.CrtYd --page-size-mode 2 --exclude-drawing-sheet -o work/layers0/all.svg project/jetson-nano-baseboard.kicad_pcb && rsvg-convert -h 1800 -b white work/layers0/all.svg -o work/layers0/all.png && python3 -c "from PIL import Image; im=Image.open('work/layers0/all.png'); print(im.size)"
+   -- result
+    Plotted to 'work/layers0/all.svg'.
+    Done.
+    (3280, 1800)
+
+== STEP 7: Read  /home/workdir/work/layers0/all.png
+    {
+      "file_path": "/home/workdir/work/layers0/all.png"
+    }
+   -- result
+    [image]
+
+== STEP 8: Bash  Dump footprint pad details for small parts
+    cat > scripts/fpdump.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    refs = sys.argv[2:]
+    for fp in b.GetFootprints():
+        if refs and fp.GetReference() not in refs: continue
+        p0 = fp.GetPosition()
+        print("==", fp.GetReference(), fp.GetValue(), "at", pcbnew.ToMM(p0.x), pcbnew.ToMM(p0.y), "rot", fp.GetOrientationDegrees(), "attrs", fp.GetAttributes())
+        cy = fp.GetCourtyard(pcbnew.F_CrtYd); 
+        bb = cy.BBox()
+        print("  F.CrtYd bbox rel", pcbnew.ToMM(bb.GetLeft()-p0.x), pcbnew.ToMM(bb.GetTop()-p0.y), pcbnew.ToMM(bb.GetRight()-p0.x), pcbnew.ToMM(bb.GetBottom()-p0.y), "outlines", cy.OutlineCount())
+        cyb = fp.GetCourtyard(pcbnew.B_CrtYd)
+        if cyb.OutlineCount():
+            bb = cyb.BBox()
+            print("  B.CrtYd bbox rel", pcbnew.ToMM(bb.GetLeft()-p0.x), pcbnew.ToMM(bb.GetTop()-p0.y), pcbnew.ToMM(bb.GetRight()-p0.x), pcbnew.ToMM(bb.GetBottom()-p0.y))
+        for g in fp.GraphicalItems():
+            bb = g.GetBoundingBox()
+            ln = b.GetLayerName(g.GetLayer())
+            if ln in ("F.CrtYd","B.CrtYd","Edge.Cuts","Dwgs.User","Cmts.User","Eco1.User","Eco2.User","Margin","User.5","User.9") or len(fp.Pads())<40:
+                print("  gfx", g.GetClass(), ln, round(pcbnew.ToMM(bb.GetLeft()-p0.x),3), round(pcbnew.ToMM(bb.GetTop()-p0.y),3), round(pcbnew.ToMM(bb.GetRight()-p0.x),3), round(pcbnew.ToMM(bb.GetBottom()-p0.y),3), g.GetShapeStr() if hasattr(g,'GetShapeStr') else '')
+        for z in fp.Zones():
+            print("  fpzone", z.GetIsRuleArea(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()])
+        for p in fp.Pads():
+            pp = p.GetPosition()
+            ls = [b.GetLayerName(l) for l in p.GetLayerSet().Seq()]
+            print("  pad", p.GetNumber(), p.GetNetname() or "-", "rel", round(pcbnew.ToMM(pp.x-p0.x),4), round(pcbnew.ToMM(pp.y-p0.y),4), "size", pcbnew.ToMM(p.GetSizeX()), pcbnew.ToMM(p.GetSizeY()), "shape", p.GetShape(), "attr", p.GetAttribute(), "drill", pcbnew.ToMM(p.GetDrillSizeX()), pcbnew.ToMM(p.GetDrillSizeY()), "pinfn", p.GetPinFunction(), "type", p.GetPinType(), ls if len(ls)<6 else "ALLCU+")
+    EOF
+    python3 scripts/fpdump.py project/jetson-nano-baseboard.kicad_pcb C48 R103 D6 D7 IC7 J11
+   -- result
+    <persisted-output>
+    Output too large (123.6KB). Full output saved to: $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/d6a3bd71-3c8b-4ab8-ab9f-e5e4e158a831/tool-results/b37ddqz9s.txt
+    
+    Preview (first 2KB):
+    == C48 C_100n_0402 at 75.8834 142.48103 rot 0.0 attrs 2
+      F.CrtYd bbox rel -0.985 -0.515 0.985 0.515 outlines 1
+      gfx PCB_SHAPE F.Courtyard -0.965 -0.495 0.965 0.495 Rect
+      gfx PCB_SHAPE F.Fab -0.574 -0.324 0.574 0.324 Rect
+      gfx PCB_SHAPE User.5 -0.549 -0.294 -0.449 -0.193 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.293 -0.449 -0.193 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.293 -0.449 -0.192 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.292 -0.449 -0.192 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.292 -0.449 -0.192 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.292 -0.449 -0.191 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.291 -0.449 -0.191 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.291 -0.449 -0.19 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.29 -0.449 -0.189 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.289 -0.449 -0.189 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.289 -0.449 -0.189 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.289 -0.449 -0.189 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.289 -0.449 0.29 Line
+      gfx PCB_SHAPE User.5 -0.549 0.19 -0.449 0.29 Line
+      gfx PCB_SHAPE User.5 -0.549 0.19 -0.449 0.29 Line
+      gfx PCB_SHAPE User.5 -0.549 0.19 -0.449 0.29 Line
+      gfx PCB_SHAPE User.5 -0.549 0.19 -0.449 0.29 Line
+      gfx PCB_SHAPE User.5 -0.549 0.19 -0.449 0.29 Line
+      gfx PCB_SHAPE User.5 -0.549 0.19 -0.449 0.291 Line
+      gfx PCB_SHAPE User.5 -0.549 0.191 -0.449 0.291 Line
+      gfx PCB_SHAPE User.5 -0.549 0.191 -0.449 0.291 Line
+      gfx PCB_SHAPE User.5 -0.549 0.191 -0.449 0.292 Line
+      gfx PCB_SHAPE User.5 -0.549 0.192 -0.449 0.292 Line
+      gfx PCB_SHAPE User.5 -0.549 0.192 -0.449 0.293 Line
+      gfx PCB_SHAPE User.5 -0.549 0.193 -0.448 0.293 Line
+      gfx PCB_SHAPE User.5 -0.548 -0.295 -0.448 -0.195 Line
+      gfx PCB_SHAPE User.5 -0.548 -0.295 -0.448 -0.195 Line
+      gfx PCB_SHAPE User.5 -0.548 -0.295 -0.448 -0.194 Line
+      gfx PCB_SHAPE User.5 -0.549 -0.294 -0.448 -0.194 Line
+      gfx PCB_SHAPE User.5 -0.548 0.193 -0.448 0.294 Line
+      gfx PCB_SHAPE User.5 -0.548 0.194 -0.448 0.294 Line
+      gfx PCB_SHAPE User.5 -0.548 0.194 -0.448 0.294 Line
+    ... (2 more lines; use --full)
+
+== MODEL SAYS
+    Still surveying the board: I've got the net list and design rules, and I'm now dumping pad geometry for each footprint so I can plan placement around the locked USB‑C connector.
+
+== STEP 9: Bash  Dump pad geometry without drawing-layer noise
+    python3 scripts/fpdump.py project/jetson-nano-baseboard.kicad_pcb C48 R103 D6 D7 IC7 J11 | grep -v "User.5\|User.9" | grep -v "gfx PCB_SHAPE F.Fab\|gfx PCB_SHAPE F.Silk" | head -150
+   -- result
+    == C48 C_100n_0402 at 75.8834 142.48103 rot 0.0 attrs 2
+      F.CrtYd bbox rel -0.985 -0.515 0.985 0.515 outlines 1
+      gfx PCB_SHAPE F.Courtyard -0.965 -0.495 0.965 0.495 Rect
+      pad 1 /USB/USBSS_TX1_N rel -0.484 0.0 size 0.59 0.64 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 2 /USB/C_USBSS_TX1_P rel 0.484 0.0 size 0.59 0.64 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+    == D7 TPD4E05U06QDQARQ1 at 92.8134 143.51103 rot 0.0 attrs 2
+      F.CrtYd bbox rel -0.845 -1.545 0.845 1.544 outlines 1
+      gfx PCB_SHAPE F.Courtyard -0.825 -1.525 0.825 1.524 Rect
+      pad 1 /USB/C_USBSS_TX2_N rel -0.387 -1.0 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 2 /USB/C_USBSS_TX2_P rel -0.387 -0.5 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 3 GND rel -0.387 0.0 size 0.4 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type power_in ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 4 /USB/C_USBSS_RX2_P rel -0.387 0.498 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 5 /USB/C_USBSS_RX2_N rel -0.387 0.998 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 6 /USB/C_USBSS_RX2_N rel 0.385 0.998 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 7 /USB/C_USBSS_RX2_P rel 0.385 0.498 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 8 GND rel 0.385 0.0 size 0.4 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 9 /USB/C_USBSS_TX2_P rel 0.385 -0.5 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 10 /USB/C_USBSS_TX2_N rel 0.385 -1.0 size 0.25 0.55 shape 4 attr 1 drill 0.0 0.0 pinfn  type passive ['F.Cu', 'F.Mask', 'F.Paste']
+    == IC7 HD3SS3220RNH at 96.8034 144.61103 rot 0.0 attrs 2
+      F.CrtYd bbox rel -1.645 -2.645 1.645 2.645 outlines 1
+      gfx PCB_SHAPE F.Courtyard -1.625 -2.625 1.625 2.625 Rect
+      pad 1 - rel -1.232 -1.809 size 0.2 0.45 shape 1 attr 1 drill 0.0 0.0 pinfn CC2 type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 2 - rel -1.203 -1.41 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn CC1 type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 3 - rel -1.203 -1.01 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn CURRENT_MODE type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 4 - rel -1.203 -0.609 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn PORT type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 5 - rel -1.203 -0.21 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn VBUS_DET type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 6 /USB/C_USBSS_TX6_P rel -1.203 0.191 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn TX+ type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 7 /USB/C_USBSS_TX6_N rel -1.203 0.59 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn TX- type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 8 - rel -1.203 0.99 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn VCC33 type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 9 /USB/C_USBSS_RX6_P rel -1.203 1.391 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn RX+ type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 10 /USB/C_USBSS_RX6_N rel -1.232 1.79 size 0.2 0.45 shape 1 attr 1 drill 0.0 0.0 pinfn RX- type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 11 - rel -0.804 2.191 size 0.2 0.45 shape 1 attr 1 drill 0.0 0.0 pinfn DIR type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 12 - rel -0.403 2.191 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn ENn_MUX type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 13 GND rel -0.003 2.191 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn GND type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 14 /USB/USBSS_RX1_N rel 0.396 2.191 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn RX1- type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 15 /USB/USBSS_RX1_P rel 0.797 2.191 size 0.2 0.45 shape 1 attr 1 drill 0.0 0.0 pinfn RX1+ type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 16 /USB/USBSS_TX1_N rel 1.222 1.79 size 0.2 0.45 shape 1 attr 1 drill 0.0 0.0 pinfn TX1- type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 17 /USB/USBSS_TX1_P rel 1.196 1.391 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn TX1+ type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 18 /USB/USBSS_RX2_N rel 1.196 0.99 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn RX2- type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 19 /USB/USBSS_RX2_P rel 1.196 0.59 size 0.2 0.5 shape 1 attr 1 drill 0.0 0.0 pinfn RX2+ type passive ['F.Cu', 'F.Mask', 'F.Paste']
+    ... (77 more lines; use --full)
+
+== STEP 10: Bash  Dump J15 SODIMM footprint details
+    python3 scripts/fpdump.py project/jetson-nano-baseboard.kicad_pcb J15 | grep -v "User.5\|User.9" > work/j15.txt; grep -v "^  pad" work/j15.txt | head -60; echo ...; grep "^  pad" work/j15.txt | awk '{print $2,$3,$5,$6,$8,$9,$11,$13,$15,$16}' | head -30; echo; grep "^  pad" work/j15.txt | awk '$3!="-" && $3!="GND"'; echo; grep "^  pad" work/j15.txt | awk '{print $2,$3,$5,$6,$8,$9,$11,$13,$15,$16}' | tail -12
+   -- result
+    == J15 Bus_DDR4_SODIMM_CUSTOM_Jetson-Nano-H9.2mm-socket at 113.9034 161.79103 rot 0.0 attrs 2
+      F.CrtYd bbox rel -39.005 -13.035 38.925 6.005 outlines 2
+    ...
+    - rel -7.926 size 1.15 shape attr drill 1.15 pinfn
+    - rel -7.926 size 1.65 shape attr drill 1.65 pinfn
+    1 GND 33.369 -12.026 1.75 0.3 1 1 0.0 0.0
+    2 GND 33.119 -3.826 1.75 0.3 1 1 0.0 0.0
+    3 - 32.869 -12.026 1.75 0.3 1 1 0.0 0.0
+    4 - 32.619 -3.826 1.75 0.3 1 1 0.0 0.0
+    5 - 32.369 -12.026 1.75 0.3 1 1 0.0 0.0
+    6 - 32.119 -3.826 1.75 0.3 1 1 0.0 0.0
+    7 GND 31.87 -12.026 1.75 0.3 1 1 0.0 0.0
+    8 GND 31.62 -3.826 1.75 0.3 1 1 0.0 0.0
+    9 - 31.37 -12.026 1.75 0.3 1 1 0.0 0.0
+    10 - 31.12 -3.826 1.75 0.3 1 1 0.0 0.0
+    11 - 30.87 -12.026 1.75 0.3 1 1 0.0 0.0
+    12 - 30.62 -3.826 1.75 0.3 1 1 0.0 0.0
+    13 GND 30.37 -12.026 1.75 0.3 1 1 0.0 0.0
+    14 GND 30.12 -3.826 1.75 0.3 1 1 0.0 0.0
+    15 - 29.87 -12.026 1.75 0.3 1 1 0.0 0.0
+    16 - 29.62 -3.826 1.75 0.3 1 1 0.0 0.0
+    17 - 29.37 -12.026 1.75 0.3 1 1 0.0 0.0
+    18 - 29.12 -3.826 1.75 0.3 1 1 0.0 0.0
+    19 GND 28.87 -12.026 1.75 0.3 1 1 0.0 0.0
+    20 GND 28.62 -3.826 1.75 0.3 1 1 0.0 0.0
+    21 - 28.37 -12.026 1.75 0.3 1 1 0.0 0.0
+    22 - 28.12 -3.826 1.75 0.3 1 1 0.0 0.0
+    23 - 27.87 -12.026 1.75 0.3 1 1 0.0 0.0
+    24 - 27.62 -3.826 1.75 0.3 1 1 0.0 0.0
+    25 GND 27.37 -12.026 1.75 0.3 1 1 0.0 0.0
+    26 GND 27.12 -3.826 1.75 0.3 1 1 0.0 0.0
+    27 - 26.87 -12.026 1.75 0.3 1 1 0.0 0.0
+    28 - 26.62 -3.826 1.75 0.3 1 1 0.0 0.0
+    
+      pad  - rel -34.406 -7.926 size 1.15 1.15 shape 0 attr 3 drill 1.15 1.15 pinfn  type  ALLCU+
+      pad  - rel 34.395 -7.926 size 1.65 1.65 shape 0 attr 3 drill 1.65 1.65 pinfn  type  ALLCU+
+      pad 115 USB1_D_N rel 4.87 -12.026 size 1.75 0.3 shape 1 attr 1 drill 0.0 0.0 pinfn USB1_D_N type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 117 USB1_D_P rel 4.37 -12.026 size 1.75 0.3 shape 1 attr 1 drill 0.0 0.0 pinfn USB1_D_P type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 161 USBSS_RX6_N rel -8.631 -12.026 size 1.75 0.3 shape 1 attr 1 drill 0.0 0.0 pinfn USBSS_RX_N type passive ['F.Cu', 'F.Mask', 'F.Paste']
+      pad 163 USBSS_RX6_P rel -9.131 -12.026 size 1.75 0.3 shape 1 attr 1 drill 0.0 0.0 pinfn USBSS_RX_P type passive ['F.Cu', 'F.Mask', 'F.Paste']
+    ... (15 more lines; use --full)
+
+== STEP 11: Bash  Summarize J15 graphics by layer
+    grep -v "^  pad" work/j15.txt | awk '{print $2,$3,$4}' | sort | uniq -c; grep -v "^  pad" work/j15.txt | grep -i "crtyd\|Courtyard\|Edge\|Dwgs\|Drawings\|Cmts\|Comments\|Eco\|Margin\|fpzone"; grep -n "Jetson-Nano-H9.2mm" project/jetson-nano-baseboard.kicad_pcb | head
+   -- result
+          1 J15 Bus_DDR4_SODIMM_CUSTOM_Jetson-Nano-H9.2mm-socket at
+          1 bbox rel -39.005
+      F.CrtYd bbox rel -39.005 -13.035 38.925 6.005 outlines 2
+    46581:		(property "Value" "Bus_DDR4_SODIMM_CUSTOM_Jetson-Nano-H9.2mm-socket"
+
+== STEP 12: Bash  Dump J15 graphics, courtyard outlines and pad orientation
+    python3 - <<'EOF'
+    import pcbnew
+    from collections import Counter
+    b = pcbnew.LoadBoard('project/jetson-nano-baseboard.kicad_pcb')
+    fp = b.FindFootprintByReference('J15')
+    p0 = fp.GetPosition()
+    c = Counter()
+    for g in fp.GraphicalItems():
+        ln = b.GetLayerName(g.GetLayer())
+        c[(g.GetClass(), ln)] += 1
+    print(c)
+    for g in fp.GraphicalItems():
+        ln = b.GetLayerName(g.GetLayer())
+        if ln in ('User.5','User.9','F.Fab'): continue
+        bb = g.GetBoundingBox()
+        extra = ''
+        if g.GetClass()=='PCB_SHAPE':
+            extra = g.GetShapeStr()
+            if g.GetShape()==pcbnew.SHAPE_T_POLY:
+                ps = g.GetPolyShape()
+                pts=[]
+                o = ps.Outline(0)
+                for i in range(o.PointCount()):
+                    pt=o.CPoint(i); pts.append((round(pcbnew.ToMM(pt.x-p0.x),3), round(pcbnew.ToMM(pt.y-p0.y),3)))
+                extra += str(pts)
+        else:
+            extra = g.GetText() if hasattr(g,'GetText') else ''
+        print(g.GetClass(), ln, round(pcbnew.ToMM(bb.GetLeft()-p0.x),3), round(pcbnew.ToMM(bb.GetTop()-p0.y),3), round(pcbnew.ToMM(bb.GetRight()-p0.x),3), round(pcbnew.ToMM(bb.GetBottom()-p0.y),3), extra)
+    cy = fp.GetCourtyard(pcbnew.F_CrtYd)
+    for i in range(cy.OutlineCount()):
+        o = cy.Outline(i)
+        print("courtyard outline", i, [(round(pcbnew.ToMM(o.CPoint(k).x-p0.x),3), round(pcbnew.ToMM(o.CPoint(k).y-p0.y),3)) for k in range(o.PointCount())])
+    # pad orientation
+    for p in list(fp.Pads())[:6]:
+        print(p.GetNumber(), p.GetOrientationDegrees(), pcbnew.ToMM(p.GetBoundingBox().GetWidth()), pcbnew.ToMM(p.GetBoundingBox().GetHeight()))
+    for f in fp.GetFields():
+        print("field", f.GetName(), f.GetText(), b.GetLayerName(f.GetLayer()), f.IsVisible())
+    EOF
+   -- result
+    Counter({('PCB_SHAPE', 'User.9'): 3553, ('PCB_SHAPE', 'F.Silkscreen'): 20, ('PCB_SHAPE', 'F.Courtyard'): 20, ('PCB_SHAPE', 'F.Fab'): 10, ('PCB_SHAPE', 'User.5'): 1})
+    PCB_SHAPE F.Silkscreen -38.981 -1.902 -38.831 2.048 Line
+    PCB_SHAPE F.Silkscreen -38.981 -1.902 -37.23 -1.752 Line
+    PCB_SHAPE F.Silkscreen -37.38 -3.002 -37.23 -1.752 Line
+    PCB_SHAPE F.Silkscreen -36.681 -2.001 -34.13 -1.851 Line
+    PCB_SHAPE F.Silkscreen -38.981 1.898 -36.531 2.048 Line
+    PCB_SHAPE F.Silkscreen -36.681 -2.001 -36.531 2.048 Line
+    PCB_SHAPE F.Silkscreen -36.581 -13.001 -36.431 -4.201 Line
+    PCB_SHAPE F.Silkscreen -37.38 -4.351 -36.431 -2.852 Line
+    PCB_SHAPE F.Silkscreen -34.28 -4.101 -33.63 -1.851 Line
+    PCB_SHAPE F.Silkscreen -36.581 -13.001 -33.526 -12.851 Line
+    PCB_SHAPE F.Silkscreen 33.619 -4.101 34.269 -1.851 Line
+    PCB_SHAPE F.Silkscreen 33.765 -13.001 36.569 -12.851 Line
+    PCB_SHAPE F.Silkscreen 36.419 -13.001 36.569 -4.201 Line
+    PCB_SHAPE F.Silkscreen 36.419 -4.351 37.37 -2.852 Line
+    PCB_SHAPE F.Silkscreen 36.519 2.098 36.669 6.049 Line
+    PCB_SHAPE F.Silkscreen 34.119 -2.001 37.37 -1.851 Line
+    PCB_SHAPE F.Silkscreen 37.22 -3.002 37.37 -1.851 Line
+    PCB_SHAPE F.Silkscreen 36.519 2.098 38.97 2.248 Line
+    PCB_SHAPE F.Silkscreen 36.519 5.899 38.97 6.049 Line
+    PCB_SHAPE F.Silkscreen 38.82 2.098 38.97 6.049 Line
+    PCB_SHAPE F.Courtyard -39.035 -1.955 -37.395 -1.905 Line
+    PCB_SHAPE F.Courtyard -39.035 -1.955 -38.985 2.085 Line
+    PCB_SHAPE F.Courtyard -37.445 -3.065 -37.395 -1.905 Line
+    PCB_SHAPE F.Courtyard -36.635 -13.065 36.615 -13.015 Line
+    PCB_SHAPE F.Courtyard -37.445 -4.355 -36.585 -3.015 Line
+    PCB_SHAPE F.Courtyard -36.635 -13.065 -36.585 -4.305 Line
+    PCB_SHAPE F.Courtyard -36.535 -1.865 -36.485 2.085 Line
+    PCB_SHAPE F.Courtyard -36.535 -1.865 -34.085 -1.815 Line
+    PCB_SHAPE F.Courtyard -39.035 2.035 -36.485 2.085 Line
+    PCB_SHAPE F.Courtyard -34.135 -2.865 -33.835 -1.815 Line
+    PCB_SHAPE F.Courtyard -33.885 -2.865 33.865 -2.815 Line
+    PCB_SHAPE F.Courtyard 33.815 -2.865 34.115 -1.815 Line
+    PCB_SHAPE F.Courtyard 34.065 -1.865 37.405 -1.815 Line
+    PCB_SHAPE F.Courtyard 36.565 -13.065 36.615 -4.305 Line
+    PCB_SHAPE F.Courtyard 36.565 2.135 36.615 5.985 Line
+    PCB_SHAPE F.Courtyard 36.565 -4.355 37.405 -2.955 Line
+    PCB_SHAPE F.Courtyard 37.355 -3.005 37.405 -1.815 Line
+    PCB_SHAPE F.Courtyard 36.565 2.135 38.905 2.185 Line
+    PCB_SHAPE F.Courtyard 38.855 2.135 38.905 5.985 Line
+    ... (18 more lines; use --full)
+
+== STEP 13: Bash  Render full page including off-board parts
+    kicad-cli pcb export svg --mode-single --layers F.Cu,Edge.Cuts,F.SilkS,F.Fab,F.CrtYd,User.9,User.5 --page-size-mode 0 --exclude-drawing-sheet -o work/layers0/full.svg project/jetson-nano-baseboard.kicad_pcb && rsvg-convert -w 3000 -b white work/layers0/full.svg -o work/layers0/full.png && python3 -c "
+    from PIL import Image; im=Image.open('work/layers0/full.png'); print(im.size)
+    # A4 landscape 297x210
+    s=im.size[0]/297.0
+    im.crop((int(70*s),int(70*s),int(180*s),int(180*s))).save('work/layers0/full_crop.png')"
+   -- result
+    Plotted to 'work/layers0/full.svg'.
+    Done.
+    (3000, 2122)
+
+== STEP 14: Read  /home/workdir/work/layers0/full_crop.png
+    {
+      "file_path": "/home/workdir/work/layers0/full_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 15: Bash  Dump zone outlines, edge cuts and J15 row gaps
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('project/jetson-nano-baseboard.kicad_pcb')
+    for z in b.Zones():
+        o = z.Outline()
+        print(z.GetNetname(), b.GetLayerName(z.GetLayer()), "outlines", o.OutlineCount(), "holes", o.HoleCount(0), "clearance", pcbnew.ToMM(z.GetLocalClearance()) if z.GetLocalClearance() is not None else None, "minthick", pcbnew.ToMM(z.GetMinThickness()), "padconn", z.GetPadConnection(), "thermal gap", pcbnew.ToMM(z.GetThermalReliefGap()), "spoke", pcbnew.ToMM(z.GetThermalReliefSpokeWidth()), "island", z.GetIslandRemovalMode(), "fillmode", z.GetFillMode())
+        ol = o.Outline(0)
+        print("   ", [(round(pcbnew.ToMM(ol.CPoint(k).x),3), round(pcbnew.ToMM(ol.CPoint(k).y),3)) for k in range(ol.PointCount())])
+    for d in b.GetDrawings():
+        if d.GetClass()=='PCB_SHAPE':
+            print(d.GetShapeStr(), b.GetLayerName(d.GetLayer()), pcbnew.ToMM(d.GetStart().x), pcbnew.ToMM(d.GetStart().y), pcbnew.ToMM(d.GetEnd().x), pcbnew.ToMM(d.GetEnd().y), "w", pcbnew.ToMM(d.GetWidth()))
+    fp = b.FindFootprintByReference('J15')
+    p0 = fp.GetPosition()
+    rows = {}
+    for p in fp.Pads():
+        pp = p.GetPosition()
+        rows.setdefault(round(pcbnew.ToMM(pp.y-p0.y),3), []).append((round(pcbnew.ToMM(pp.x-p0.x),3), p.GetNumber(), p.GetNetname()))
+    for y, l in rows.items():
+        l.sort()
+        if len(l) < 5: print(y, l); continue
+        gaps = [(l[i][0], l[i+1][0], l[i][1], l[i+1][1]) for i in range(len(l)-1) if l[i+1][0]-l[i][0] > 0.51]
+        print("row y", y, "n", len(l), "x range", l[0], l[-1], "gaps", gaps)
+        print("   GND pins x:", [(x,n) for x,n,net in l if net=='GND'])
+    EOF
+   -- result
+    VIN In1_5V0_SYS_VIN.Cu outlines 1 holes 0 clearance 0.125 minthick 0.253 padconn 2 thermal gap 0.254 spoke 0.254 island 0 fillmode 0
+        [(175.174, 129.396), (164.31, 129.396), (164.31, 114.694), (165.891, 113.113), (166.503, 112.501), (166.527, 112.47), (166.542, 112.434), (166.547, 112.394), (166.547, 110.678), (166.542, 110.639), (166.527, 110.603), (166.503, 110.571), (165.937, 110.006), (165.937, 88.732), (168.91, 88.732), (168.949, 88.726), (168.986, 88.711), (169.017, 88.687), (169.246, 88.459), (169.27, 88.427), (169.285, 88.391), (169.29, 88.352), (169.29, 86.547), (169.285, 86.508), (169.27, 86.472), (169.246, 86.44), (169.018, 86.213), (168.987, 86.189), (168.95, 86.173), (168.911, 86.168), (165.935, 86.168), (165.935, 85.429), (165.93, 85.389), (165.915, 85.353), (165.891, 85.322), (164.172, 83.602), (164.14, 83.578), (164.104, 83.563), (164.065, 79.3), (138.566, 79.408), (138.024, 79.385), (135.941, 79.385), (135.383, 79.358), (89.5, 79.1), (89.5, 98.4), (83.895, 98.397), (83.895, 83.754), (83.89, 83.715), (83.875, 83.679), (83.851, 83.647), (83.82, 83.623), (83.783, 83.608), (83.744, 83.603), (75.469, 83.603), (75.469, 75.416), (175.174, 75.416)]
+    5V0_SYS In1_5V0_SYS_VIN.Cu outlines 1 holes 0 clearance 0.125 minthick 0.253 padconn 2 thermal gap 0.254 spoke 0.254 island 0 fillmode 0
+        [(138.414, 79.511), (163.8, 79.6), (163.8, 83.7), (165.633, 85.491), (165.633, 86.32), (165.638, 86.359), (165.653, 86.395), (165.677, 86.427), (165.708, 86.451), (165.745, 86.466), (165.784, 86.471), (168.849, 86.471), (168.988, 86.61), (168.988, 88.289), (168.848, 88.429), (165.784, 88.429), (165.745, 88.434), (165.723, 88.443), (165.708, 88.449), (165.677, 88.473), (165.653, 88.505), (165.647, 88.52), (165.638, 88.541), (165.633, 88.58), (165.635, 88.595), (165.635, 110.069), (165.64, 110.108), (165.655, 110.144), (165.679, 110.176), (166.244, 110.741), (166.244, 112.332), (165.677, 112.899), (164.051, 114.525), (164.027, 114.556), (164.012, 114.592), (164.007, 114.632), (164.007, 129.396), (141.615, 129.396), (141.615, 122.511), (141.606, 122.411), (141.577, 122.316), (141.529, 122.227), (141.466, 122.15), (141.389, 122.087), (141.3, 122.039), (141.205, 122.01), (141.105, 122.001), (139.752, 122.001), (139.752, 122.006), (133.552, 122.006), (133.552, 122.001), (132.215, 122.001), (132.115, 122.01), (132.02, 122.039), (131.931, 122.087), (131.854, 122.15), (131.791, 122.227), (131.743, 122.316), (131.714, 122.411), (131.705, 122.511), (131.705, 129.396), (75.469, 129.396), (75.469, 84.0), (83.5, 84.0), (83.5, 98.8), (89.9, 98.8), (89.9, 79.511)]
+    GND In4_GND.Cu outlines 1 holes 0 clearance 0.125 minthick 0.253 padconn 3 thermal gap 0.254 spoke 0.254 island 0 fillmode 0
+        [(175.174, 129.396), (141.615, 129.396), (141.615, 122.511), (141.606, 122.411), (141.577, 122.316), (141.529, 122.227), (141.466, 122.15), (141.389, 122.087), (141.3, 122.039), (141.205, 122.01), (141.105, 122.001), (139.752, 122.001), (139.752, 121.406), (133.552, 121.406), (133.552, 122.001), (132.215, 122.001), (132.115, 122.01), (132.02, 122.039), (131.931, 122.087), (131.854, 122.15), (131.791, 122.227), (131.743, 122.316), (131.714, 122.411), (131.705, 122.511), (131.705, 129.396), (113.979, 129.396), (113.979, 122.156), (113.97, 122.057), (113.958, 121.306), (113.758, 121.106), (113.708, 121.106), (103.008, 121.156), (102.979, 119.006), (102.97, 118.957), (102.942, 118.916), (102.901, 118.888), (102.852, 118.879), (100.952, 118.879), (100.903, 118.888), (100.862, 118.916), (100.862, 118.916), (100.834, 118.957), (100.825, 119.006), (100.825, 122.006), (100.825, 122.206), (100.825, 129.396), (93.739, 129.396), (94.356, 128.778), (94.378, 128.745), (94.386, 128.706), (94.386, 104.878), (94.402, 104.855), (94.411, 104.806), (94.402, 104.757), (94.374, 104.716), (94.333, 104.688), (94.284, 104.679), (75.469, 104.679), (75.469, 75.416), (175.174, 75.416)]
+    GND In6_GND.Cu outlines 1 holes 0 clearance 0.125 minthick 0.253 padconn 3 thermal gap 0.254 spoke 0.254 island 0 fillmode 0
+        [(175.194, 129.396), (141.635, 129.396), (141.635, 122.511), (141.626, 122.411), (141.597, 122.316), (141.549, 122.227), (141.486, 122.15), (141.409, 122.087), (141.32, 122.039), (141.225, 122.01), (141.125, 122.001), (139.772, 122.001), (139.772, 121.406), (133.572, 121.406), (133.572, 122.001), (132.235, 122.001), (132.135, 122.01), (132.04, 122.039), (131.951, 122.087), (131.874, 122.15), (131.811, 122.227), (131.763, 122.316), (131.734, 122.411), (131.725, 122.511), (131.725, 129.396), (113.999, 129.396), (113.999, 122.106), (113.99, 122.057), (113.962, 122.016), (113.762, 121.816), (113.721, 121.788), (113.672, 121.779), (102.999, 121.779), (102.999, 119.006), (102.99, 118.957), (102.962, 118.916), (102.921, 118.888), (102.872, 118.879), (100.972, 118.879), (100.923, 118.888), (100.882, 118.916), (100.882, 118.916), (100.854, 118.957), (100.845, 119.006), (100.845, 122.006), (100.845, 122.206), (100.845, 129.396), (81.1, 129.4), (81.0, 118.3), (94.7, 118.3), (94.7, 104.279), (75.489, 104.279), (75.489, 75.416), (175.194, 75.416)]
+    Line Edge.Cuts 74.9584 74.90601 175.184 74.90601 w 0.12
+    Line Edge.Cuts 74.9584 129.90601 132.3024 129.90601 w 0.12
+    Line Edge.Cuts 74.9584 129.90603 74.9584 74.90601 w 0.12
+    Line Edge.Cuts 132.3024 122.65 132.3024 129.90601 w 0.12
+    Line Edge.Cuts 132.3024 122.65 141.002 122.65 w 0.12
+    Line Edge.Cuts 141.002 122.65 141.002 129.90601 w 0.12
+    Line Edge.Cuts 141.002 129.90601 175.184 129.90601 w 0.12
+    Line Edge.Cuts 175.184 129.90601 175.184 74.90601 w 0.12
+    -7.926 [(-34.406, '', ''), (34.395, '', '')]
+    row y -12.026 n 130 x range (-33.131, '259', '') (33.369, '1', 'GND') gaps [(-4.63, -2.13, '145', '143')]
+       GND pins x: [(-30.63, '249'), (-30.13, '247'), (-29.63, '245'), (-29.13, '243'), (-28.63, '241'), (-26.13, '231'), (-22.63, '217'), (-18.63, '201'), (-12.631, '177'), (-11.131, '171'), (-9.631, '165'), (-8.131, '159'), (-6.63, '153'), (-5.13, '147'), (-1.631, '141'), (-0.131, '135'), (1.37, '129'), (2.37, '125'), (3.87, '119'), (5.369, '113'), (6.869, '107'), (12.37, '85'), (13.87, '79'), (15.37, '73'), (16.87, '67'), (18.37, '61'), (19.87, '55'), (21.37, '49'), (22.87, '43'), (24.37, '37'), (25.87, '31'), (27.37, '25'), (28.87, '19'), (30.37, '13'), (31.87, '7'), (33.369, '1')]
+    row y -3.826 n 130 x range (-33.381, '260', '') (33.119, '2', 'GND') gaps [(-4.88, -2.38, '146', '144')]
+       GND pins x: [(-30.88, '250'), (-30.38, '248'), (-29.88, '246'), (-29.38, '244'), (-28.88, '242'), (-18.38, '200'), (-12.381, '176'), (-10.881, '170'), (-9.381, '164'), (-7.88, '158'), (-6.38, '152'), (-4.88, '146'), (-2.38, '144'), (-0.88, '138'), (0.619, '132'), (8.12, '102'), (12.12, '86'), (13.62, '80'), (15.12, '74'), (16.62, '68'), (18.12, '62'), (19.62, '56'), (21.12, '50'), (22.62, '44'), (24.12, '38'), (25.62, '32'), (27.12, '26'), (28.62, '20'), (30.12, '14'), (31.62, '8'), (33.119, '2')]
+    0.073 [(-37.756, '261', 'GND')]
+    4.073 [(37.744, '262', 'GND')]
+
+== MODEL SAYS
+    J15's pin layout and the zone shapes are clear now; running a baseline DRC before I commit to a placement.
+
+== STEP 16: Bash  Run baseline DRC on the untouched board
+    mkdir -p work/drc && kicad-cli pcb drc --severity-all --format json --units mm -o work/drc/baseline.json project/jetson-nano-baseboard.kicad_pcb 2>&1 | tail -5; python3 - <<'EOF'
+    import json
+    from collections import Counter
+    d = json.load(open('work/drc/baseline.json'))
+    print(d.keys())
+    c = Counter((v['type'], v['severity']) for v in d['violations'])
+    print("violations", c)
+    print("unconnected", len(d['unconnected_items']))
+    c2 = Counter()
+    for v in d['violations'][:400]:
+        if v['type'] not in ('lib_footprint_issues','lib_footprint_mismatch'):
+            c2[v['type']+': '+v['description']+' | '+' ; '.join(i['description'] for i in v['items'])] += 1
+    for k,n in c2.most_common(40): print(n, k)
+    for u in d['unconnected_items'][:5]: print(u)
+    EOF
+   -- result
+    Found 41 violations
+    Found 122 unconnected items
+    Saved DRC Report to work/drc/baseline.json
+    dict_keys(['$schema', 'coordinate_units', 'date', 'ignored_checks', 'included_severities', 'kicad_version', 'schematic_parity', 'source', 'unconnected_items', 'violations'])
+    violations Counter({('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 17, ('starved_thermal', 'error'): 4, ('isolated_copper', 'warning'): 2, ('footprint_type_mismatch', 'error'): 1})
+    unconnected 122
+    2 starved_thermal: Thermal relief connection to zone incomplete (layer In6_GND.Cu; zone min spoke count 2; actual 1) | Zone [GND] on In6_GND.Cu, priority 100 ; PTH pad SH [GND] of J11
+    2 starved_thermal: Thermal relief connection to zone incomplete (layer In4_GND.Cu; zone min spoke count 2; actual 1) | Zone [GND] on In4_GND.Cu, priority 0 ; PTH pad SH [GND] of J11
+    1 footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD') | Footprint J11
+    1 isolated_copper: Isolated copper fill | Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1
+    1 isolated_copper: Isolated copper fill | Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of C48
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of C50
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of C53
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of C54
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of D7
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of IC7
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of J11
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R104
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R106
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R107
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R108
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R109
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R110
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of D6
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R103
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of R105
+    1 text_height: Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) | Reference field of J15
+    {'description': 'Missing connection between items', 'items': [{'description': 'Pad 1 [/USB/USBSS_TX1_N] of C48 on F.Cu', 'pos': {'x': 75.3994, 'y': 142.48103}, 'uuid': '515d95fb-2bc3-4783-8cf2-e155b1d61107'}, {'description': 'Pad 16 [/USB/USBSS_TX1_N] of IC7 on F.Cu', 'pos': {'x': 98.0254, 'y': 146.40103}, 'uuid': '21e25558-5d8b-45d3-8d43-3b91db7b67bb'}], 'severity': 'error', 'type': 'unconnected_items'}
+    {'description': 'Missing connection between items', 'items': [{'description': 'Pad 2 [/USB/C_USBSS_TX1_P] of C48 on F.Cu', 'pos': {'x': 76.3674, 'y': 142.48103}, 'uuid': '0a28afe4-f4e2-4155-b767-1a1feaf4f08d'}, {'description': 'Pad 4 [/USB/C_USBSS_TX1_P] of D6 on F.Cu', 'pos': {'x': 89.2364, 'y': 144.00903}, 'uuid': 'c6e66a49-d872-4ee4-a1a8-e98a59942a8d'}], 'severity': 'error', 'type': 'unconnected_items'}
+    {'description': 'Missing connection between items', 'items': [{'description': 'Pad 4 [/USB/C_USBSS_TX1_P] of D6 on F.Cu', 'pos': {'x': 89.2364, 'y': 144.00903}, 'uuid': 'c6e66a49-d872-4ee4-a1a8-e98a59942a8d'}, {'description': 'Pad 7 [/USB/C_USBSS_TX1_P] of D6 on F.Cu', 'pos': {'x': 90.0084, 'y': 144.00903}, 'uuid': 'bbf836c7-bb71-438b-813e-4a240c3ce2d5'}], 'severity': 'error', 'type': 'unconnected_items'}
+    {'description': 'Missing connection between items', 'items': [{'description': 'Pad 7 [/USB/C_USBSS_TX1_P] of D6 on F.Cu', 'pos': {'x': 90.0084, 'y': 144.00903}, 'uuid': 'bbf836c7-bb71-438b-813e-4a240c3ce2d5'}, {'description': 'Pad A2 [/USB/C_USBSS_TX1_P] of J11 on F.Cu', 'pos': {'x': 120.209, 'y': 118.393}, 'uuid': 'aab1d58f-c670-4e4c-987d-6ccaf750b4a4'}], 'severity': 'error', 'type': 'unconnected_items'}
+    {'description': 'Missing connection between items', 'items': [{'description': 'Pad 1 [/USB/USBSS_TX1_P] of C50 on F.Cu', 'pos': {'x': 78.8694, 'y': 142.48103}, 'uuid': 'e43ad225-391a-404c-a2dc-1b55ab697b45'}, {'description': 'Pad 17 [/USB/USBSS_TX1_P] of IC7 on F.Cu', 'pos': {'x': 97.9994, 'y': 146.00203}, 'uuid': '6f5f0405-cecf-48f5-974f-411a31a72552'}], 'severity': 'error', 'type': 'unconnected_items'}
+
+== STEP 17: Bash  Cross-check board nets against schematic netlist
+    kicad-cli sch export netlist --format kicadsexpr -o work/netlist.net project/jetson-nano-baseboard.kicad_sch 2>&1 | tail -2; python3 - <<'EOF'
+    import re
+    t = open('/home/workdir/work/netlist.net').read()
+    # crude parse of nets
+    nets = {}
+    for m in re.finditer(r'\(net \(code "?\d+"?\) \(name "([^"]*)"\)(.*?)(?=\(net \(code|\Z)', t, re.S):
+        name, body = m.group(1), m.group(2)
+        nodes = re.findall(r'\(node \(ref "([^"]+)"\) \(pin "([^"]+)"\)', body)
+        nets[name] = nodes
+    ours = {'C48','C50','C53','C54','D6','D7','IC7','J15','R103','R104','R105','R106','R107','R108','R109','R110','J11'}
+    import pcbnew
+    b = pcbnew.LoadBoard('/home/workdir/project/jetson-nano-baseboard.kicad_pcb')
+    pcb = {}
+    for fp in b.GetFootprints():
+        for p in fp.Pads():
+            if p.GetNumber():
+                pcb.setdefault((fp.GetReference(), p.GetNumber()), set()).add(p.GetNetname())
+    mism = 0
+    sch = {}
+    for name, nodes in nets.items():
+        on = [n for n in nodes if n[0] in ours]
+        refs = set(r for r,_ in on)
+        for n in on:
+            sch[n] = (name, len(on))
+    for key, pn in sorted(pcb.items()):
+        s = sch.get(key)
+        pn = list(pn)[0]
+        expect = s[0] if (s and s[1] >= 2) else ''
+        if expect != pn:
+            mism += 1
+            if mism < 30: print("MISMATCH", key, "pcb:", repr(pn), "sch:", s)
+    print("pads checked", len(pcb), "mismatches", mism)
+    EOF
+   -- result
+    MISMATCH ('C48', '1') pcb: '/USB/USBSS_TX1_N' sch: None
+    MISMATCH ('C48', '2') pcb: '/USB/C_USBSS_TX1_P' sch: None
+    MISMATCH ('C50', '1') pcb: '/USB/USBSS_TX1_P' sch: None
+    MISMATCH ('C50', '2') pcb: '/USB/C_USBSS_TX1_N' sch: None
+    MISMATCH ('C53', '1') pcb: '/USB/USBSS_TX2_N' sch: None
+    MISMATCH ('C53', '2') pcb: '/USB/C_USBSS_TX2_P' sch: None
+    MISMATCH ('C54', '1') pcb: '/USB/USBSS_TX2_P' sch: None
+    MISMATCH ('C54', '2') pcb: '/USB/C_USBSS_TX2_N' sch: None
+    MISMATCH ('D6', '1') pcb: '/USB/C_USBSS_RX1_N' sch: None
+    MISMATCH ('D6', '10') pcb: '/USB/C_USBSS_RX1_N' sch: None
+    MISMATCH ('D6', '2') pcb: '/USB/C_USBSS_RX1_P' sch: None
+    MISMATCH ('D6', '3') pcb: 'GND' sch: None
+    MISMATCH ('D6', '4') pcb: '/USB/C_USBSS_TX1_P' sch: None
+    MISMATCH ('D6', '5') pcb: '/USB/C_USBSS_TX1_N' sch: None
+    MISMATCH ('D6', '6') pcb: '/USB/C_USBSS_TX1_N' sch: None
+    MISMATCH ('D6', '7') pcb: '/USB/C_USBSS_TX1_P' sch: None
+    MISMATCH ('D6', '8') pcb: 'GND' sch: None
+    MISMATCH ('D6', '9') pcb: '/USB/C_USBSS_RX1_P' sch: None
+    MISMATCH ('D7', '1') pcb: '/USB/C_USBSS_TX2_N' sch: None
+    MISMATCH ('D7', '10') pcb: '/USB/C_USBSS_TX2_N' sch: None
+    MISMATCH ('D7', '2') pcb: '/USB/C_USBSS_TX2_P' sch: None
+    MISMATCH ('D7', '3') pcb: 'GND' sch: None
+    MISMATCH ('D7', '4') pcb: '/USB/C_USBSS_RX2_P' sch: None
+    MISMATCH ('D7', '5') pcb: '/USB/C_USBSS_RX2_N' sch: None
+    MISMATCH ('D7', '6') pcb: '/USB/C_USBSS_RX2_N' sch: None
+    MISMATCH ('D7', '7') pcb: '/USB/C_USBSS_RX2_P' sch: None
+    MISMATCH ('D7', '8') pcb: 'GND' sch: None
+    MISMATCH ('D7', '9') pcb: '/USB/C_USBSS_TX2_P' sch: None
+    MISMATCH ('IC7', '10') pcb: '/USB/C_USBSS_RX6_N' sch: None
+    pads checked 362 mismatches 151
+
+== MODEL SAYS
+    Baseline DRC is in hand (4 pre-existing thermal errors on J11, 122 unrouted links). My netlist cross-check parser misread the file format — fixing that quickly, then on to placement.
+
+== STEP 18: Bash  Peek at exported netlist format
+    grep -n "(net (code" work/netlist.net | head -3; grep -n -A6 'USB1_D_P' work/netlist.net | head -20
+   -- result
+    40095:					(name "USB1_D_P")
+    40096-					(type "passive")
+    40097-				)
+    40098-				(pin
+    40099-					(num "118")
+    40100-					(name "GPIO01")
+    40101-					(type "passive")
+    --
+    50494:			(name "USB1_D_P")
+    50495-			(class "Default")
+    50496-			(node
+    50497-				(ref "J11")
+    50498-				(pin "A6")
+    50499-				(pinfunction "D_{A}+_A6")
+    50500-				(pintype "bidirectional")
+    --
+    50511:				(pinfunction "USB1_D_P_117")
+    50512-				(pintype "passive")
+    50513-			)
+    50514-		)
+
+== STEP 19: Bash  Re-run schematic vs board net cross-check
+    cat > scripts/netcheck.py <<'EOF'
+    import re, sys, pcbnew
+    t = open('/home/workdir/work/netlist.net').read()
+    i = t.index('(nets')
+    body = t[i:]
+    nets = {}
+    # split on "(net\n" blocks
+    for blk in re.split(r'\n\t\t\(net\n', body)[1:]:
+        name = re.search(r'\(name "([^"]*)"\)', blk).group(1)
+        nodes = re.findall(r'\(ref "([^"]+)"\)\s*\(pin "([^"]+)"\)', blk)
+        nets[name] = nodes
+    ours = {'C48','C50','C53','C54','D6','D7','IC7','J15','R103','R104','R105','R106','R107','R108','R109','R110','J11'}
+    b = pcbnew.LoadBoard(sys.argv[1])
+    pcb = {}
+    for fp in b.GetFootprints():
+        for p in fp.Pads():
+            if p.GetNumber():
+                pcb.setdefault((fp.GetReference(), p.GetNumber()), set()).add(p.GetNetname())
+    sch = {}
+    for name, nodes in nets.items():
+        on = [n for n in nodes if n[0] in ours]
+        for n in on:
+            sch[n] = (name, len(on))
+    mism = 0
+    for key, pn in sorted(pcb.items()):
+        s = sch.get(key)
+        pn = sorted(pn)[0] if len(pn)==1 else str(sorted(pn))
+        expect = s[0] if (s and s[1] >= 2) else ''
+        if expect != pn:
+            mism += 1
+            if mism < 30: print("MISMATCH", key, "pcb:", repr(pn), "sch:", s)
+    print("nets parsed", len(nets), "pads checked", len(pcb), "mismatches", mism)
+    EOF
+    python3 scripts/netcheck.py project/jetson-nano-baseboard.kicad_pcb
+   -- result
+    MISMATCH ('J11', 'A4') pcb: '' sch: ('/USB/USBC_VBUS', 4)
+    MISMATCH ('J11', 'A9') pcb: '' sch: ('/USB/USBC_VBUS', 4)
+    MISMATCH ('J11', 'B4') pcb: '' sch: ('/USB/USBC_VBUS', 4)
+    MISMATCH ('J11', 'B9') pcb: '' sch: ('/USB/USBC_VBUS', 4)
+    MISMATCH ('J15', '11') pcb: '' sch: ('Net-(J15B-(CSI1_CLK)RSVD-Pad11)', 2)
+    MISMATCH ('J15', '251') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '252') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '253') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '254') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '255') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '256') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '257') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '258') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '259') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '260') pcb: '' sch: ('VDD_MOD', 10)
+    MISMATCH ('J15', '9') pcb: '' sch: ('Net-(J15B-(CSI1_CLK)RSVD-Pad11)', 2)
+    nets parsed 487 pads checked 362 mismatches 16
+
+== MODEL SAYS
+    Netlist cross-check is clean (the only differences are single-part nets, which the task says carry no net here). Backing up the original and starting the placement/routing script.
+
+== STEP 20: Bash  Back up original and probe pcbnew API
+    mkdir -p orig && cp -n project/jetson-nano-baseboard.kicad_pcb orig/ && cp -n project/jetson-nano-baseboard.kicad_pro orig/ && ls -la orig && python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('/home/workdir/orig/jetson-nano-baseboard.kicad_pcb')
+    v = pcbnew.PCB_VIA(b)
+    print([m for m in dir(v) if 'Width' in m or 'Drill' in m or 'Layer' in m or 'Type' in m])
+    import inspect
+    try:
+        v.SetWidth(pcbnew.F_Cu, pcbnew.FromMM(0.5)); print("SetWidth(layer,w) ok")
+    except Exception as e: print("err", e)
+    fp = b.FindFootprintByReference('IC7')
+    for n in ('6','10','15','16','31'):
+        p = fp.FindPadByNumber(n)
+        bb = p.GetBoundingBox()
+        print(n, p.GetOrientationDegrees(), pcbnew.ToMM(bb.GetWidth()), pcbnew.ToMM(bb.GetHeight()))
+    fp = b.FindFootprintByReference('D6')
+    p = fp.FindPadByNumber('1'); bb = p.GetBoundingBox(); print('D6.1', p.GetOrientationDegrees(), pcbnew.ToMM(bb.GetWidth()), pcbnew.ToMM(bb.GetHeight()), p.GetRoundRectRadiusRatio(pcbnew.F_Cu) if hasattr(p,'GetRoundRectRadiusRatio') else '')
+    fp = b.FindFootprintByReference('C48')
+    p = fp.FindPadByNumber('1'); bb = p.GetBoundingBox(); print('C48.1', p.GetOrientationDegrees(), pcbnew.ToMM(bb.GetWidth()), pcbnew.ToMM(bb.GetHeight()))
+    print(hasattr(pcbnew,'ZONE_FILLER'))
+    ds = b.GetDesignSettings()
+    print("clearance", pcbnew.ToMM(ds.m_MinClearance), "edge", pcbnew.ToMM(ds.m_CopperEdgeClearance), "hole2hole", pcbnew.ToMM(ds.m_HoleToHoleMin), "holeclr", pcbnew.ToMM(ds.m_HoleClearance))
+    EOF
+   -- result
+    total 1612
+    drwxr-xr-x 4 kicad kicad     128 Dec 10 08:26 .
+    drwxr-xr-x 6 kicad kicad     192 Dec 10 08:26 ..
+    -rw-r--r-- 1 kicad kicad 1629124 Dec 10 08:26 jetson-nano-baseboard.kicad_pcb
+    -rw-r--r-- 1 kicad kicad   17865 Dec 10 08:26 jetson-nano-baseboard.kicad_pro
+    ['BoardCopperLayerCount', 'BoardLayerCount', 'BoardLayerSet', 'BottomLayer', 'ClearSecondaryDrillSize', 'ClearTertiaryDrillSize', 'ClearZoneLayerOverrides', 'FlashLayer', 'GetBottomBackdrillLayer', 'GetDrill', 'GetDrillConstraint', 'GetDrillValue', 'GetFrontWidth', 'GetLayer', 'GetLayerName', 'GetLayerSet', 'GetOutermostConnectedLayers', 'GetPrimaryDrillCapped', 'GetPrimaryDrillCappedFlag', 'GetPrimaryDrillEndLayer', 'GetPrimaryDrillFilled', 'GetPrimaryDrillFilledFlag', 'GetPrimaryDrillShape', 'GetPrimaryDrillSize', 'GetPrimaryDrillStartLayer', 'GetSecondaryDrillEndLayer', 'GetSecondaryDrillShape', 'GetSecondaryDrillSize', 'GetSecondaryDrillStartLayer', 'GetTeardropBestWidthRatio', 'GetTeardropMaxTrackWidth', 'GetTeardropMaxWidth', 'GetTertiaryDrillEndLayer', 'GetTertiaryDrillShape', 'GetTertiaryDrillSize', 'GetTertiaryDrillStartLayer', 'GetTopBackdrillLayer', 'GetTypeDesc', 'GetViaType', 'GetWidth', 'GetWidthConstraint', 'GetZoneLayerOverride', 'HasDrilledHole', 'HasValidLayerPair', 'IsGroupableType', 'IsOnCopperLayer', 'IsOnLayer', 'IsType', 'LayerMaskDescribe', 'LayerPair', 'SanitizeLayers', 'SetBottomBackdrillLayer', 'SetBottomLayer', 'SetDrill', 'SetDrillDefault', 'SetFrontWidth', 'SetLayer', 'SetLayerPair', 'SetLayerSet', 'SetPrimaryDrillCapped', 'SetPrimaryDrillCappedFlag', 'SetPrimaryDrillEndLayer', 'SetPrimaryDrillFilled', 'SetPrimaryDrillFilledFlag', 'SetPrimaryDrillShape', 'SetPrimaryDrillSize', 'SetPrimaryDrillStartLayer', 'SetSecondaryDrillEndLayer', 'SetSecondaryDrillShape', 'SetSecondaryDrillSize', 'SetSecondaryDrillStartLayer', 'SetTeardropBestWidthRatio', 'SetTeardropMaxTrackWidth', 'SetTeardropMaxWidth', 'SetTertiaryDrillEndLayer', 'SetTertiaryDrillShape', 'SetTertiaryDrillSize', 'SetTertiaryDrillStartLayer', 'SetTopBackdrillLayer', 'SetTopLayer', 'SetViaType', 'SetWidth', 'SetZoneLayerOverride', 'TopLayer', 'Type', 'ViewGetLayers']
+    SetWidth(layer,w) ok
+    6 90.0 0.5 0.2
+    10 90.0 0.45 0.2
+    15 0.0 0.2 0.45
+    16 90.0 0.45 0.2
+    31 0.0 1.2 3.2
+    D6.1 270.0 0.55 0.25 0.25
+    C48.1 0.0 0.59 0.64
+    True
+    clearance 0.0 edge 0.127 hole2hole 0.25 holeclr 0.25
+
+== STEP 21: Write  /home/workdir/scripts/build.py
+    #!/usr/bin/env python3
+    """Place the 16 loose parts and route the USB section of the Jetson Nano baseboard.
+    
+    Reads the pristine board from orig/, writes the finished board into project/.
+    All coordinates are millimetres in board space (x right, y down).
+    """
+    import math
+    import sys
+    
+    import pcbnew
+    from pcbnew import FromMM, ToMM, VECTOR2I
+    
+    SRC = '/home/workdir/orig/jetson-nano-baseboard.kicad_pcb'
+    DST = sys.argv[1] if len(sys.argv) > 1 else '/home/workdir/project/jetson-nano-baseboard.kicad_pcb'
+    
+    board = pcbnew.LoadBoard(SRC)
+    F, B = pcbnew.F_Cu, pcbnew.B_Cu
+    IN4, IN6 = pcbnew.In4_Cu, pcbnew.In6_Cu
+    
+    # ---- project rules (Default net class) -------------------------------------
+    W_DP = 0.138          # differential pair track width
+    GAP = 0.125           # differential pair gap
+    PITCH = W_DP + GAP    # centre-to-centre
+    H = PITCH / 2
+    W_GND = 0.2
+    VIA_D, VIA_DRILL = 0.5, 0.15
+    
+    
+    # ---- helpers ----------------------------------------------------------------
+    def P(x, y):
+        return VECTOR2I(FromMM(x), FromMM(y))
+    
+    
+    def place(ref, x, y, rot):
+        fp = board.FindFootprintByReference(ref)
+        assert not fp.IsLocked(), ref
+        fp.SetPosition(P(x, y))
+        fp.SetOrientationDegrees(rot)
+        return fp
+    
+    
+    def pad(ref, num):
+        fp = board.FindFootprintByReference(ref)
+        for p in fp.Pads():
+            if p.GetNumber() == num:
+                c = p.GetPosition()
+                return (ToMM(c.x), ToMM(c.y))
+        raise KeyError((ref, num))
+    
+    
+    def padnet(ref, num):
+        fp = board.FindFootprintByReference(ref)
+        for p in fp.Pads():
+            if p.GetNumber() == num:
+                return p.GetNetname()
+        raise KeyError((ref, num))
+    
+    
+    def netinfo(name):
+        n = board.FindNet(name)
+        assert n is not None and n.GetNetCode() > 0, name
+        return n
+    
+    
+    LENGTHS = {}
+    
+    
+    def track(net, layer, pts, w=W_DP):
+        ni = netinfo(net)
+        pts = [(round(x, 6), round(y, 6)) for x, y in pts]
+        for a, b in zip(pts, pts[1:]):
+            if a == b:
+                continue
+            t = pcbnew.PCB_TRACK(board)
+            t.SetStart(P(*a))
+            t.SetEnd(P(*b))
+            t.SetWidth(FromMM(w))
+            t.SetLayer(layer)
+            t.SetNet(ni)
+            board.Add(t)
+            LENGTHS[net] = LENGTHS.get(net, 0.0) + math.hypot(b[0] - a[0], b[1] - a[1])
+    
+    
+    def via(net, x, y):
+        v = pcbnew.PCB_VIA(board)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetPosition(P(x, y))
+        v.SetLayerPair(F, B)
+        v.SetWidth(F, FromMM(VIA_D))
+        v.SetDrill(FromMM(VIA_DRILL))
+        v.SetNet(netinfo(net))
+        board.Add(v)
+        return (x, y)
+    
+    
+    def offset(pts, d):
+        """Offset a polyline by d to the right of the travel direction (mitred)."""
+        segs = []
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            L = math.hypot(x1 - x0, y1 - y0)
+            tx, ty = (x1 - x0) / L, (y1 - y0) / L
+            nx, ny = -ty, tx
+            segs.append(((x0 + nx * d, y0 + ny * d), (x1 + nx * d, y1 + ny * d), (tx, ty)))
+        out = [segs[0][0]]
+        for (p, pe, t1), (q, _, t2) in zip(segs, segs[1:]):
+            den = t1[0] * t2[1] - t1[1] * t2[0]
+            if abs(den) < 1e-9:
+                out.append(pe)
+            else:
+                a = ((q[0] - p[0]) * t2[1] - (q[1] - p[1]) * t2[0]) / den
+                out.append((p[0] + a * t1[0], p[1] + a * t1[1]))
+        out.append(segs[-1][1])
+        return out
+    
+    
+    def pair(centre):
+        """Return (right, left) polylines of a coupled pair along a centre line."""
+        return offset(centre, H), offset(centre, -H)
+    
+    
+    def mirror(pts, axis):
+        return [(2 * axis - x, y) for x, y in pts]
+    
+    
+    # ---- placement ----------------------------------------------------------------
+    # SoM connector along the top edge, module lying over the board towards J11.
+    place('J15', 125.07, 89.0, 0)
+    
+    # USB-C mux, SoM side facing J15 (north), connector side facing J11 (south).
+    XIC, YIC = 124.2, 107.6
+    place('IC7', XIC, YIC, 270)
+    
+    # 0R links on the SoM side of the mux (pad 1 north).
+    YR = 104.0
+    place('R108', 121.635, YR, 270)   # RX6_N
+    place('R107', 122.685, YR, 270)   # RX6_P
+    place('R105', 123.735, YR, 270)   # TX6_N
+    place('R103', 124.785, YR, 270)   # TX6_P
+    
+    # AC coupling caps / 0R links between mux and ESD arrays (pad 1 north).
+    YROW = 113.9
+    place('R104', 117.725, YROW, 270)  # RX1_N
+    place('R106', 118.775, YROW, 270)  # RX1_P
+    place('C48', 119.932, YROW, 270)   # TX1_N -> C_TX1_P
+    place('C50', 120.982, YROW, 270)   # TX1_P -> C_TX1_N
+    place('R109', 123.936, YROW, 270)  # RX2_N
+    place('R110', 124.986, YROW, 270)  # RX2_P
+    place('C53', 126.145, YROW, 270)   # TX2_N -> C_TX2_P
+    place('C54', 127.195, YROW, 270)   # TX2_P -> C_TX2_N
+    
+    # ESD arrays straight above the J11 pads they protect (ground pin over A1/A12).
+    place('D6', 119.709, 116.4, 90)
+    place('D7', 125.209, 116.4, 270)
+    
+    # sanity: orientation assumptions used by the routing below
+    assert pad('C48', '1')[1] < pad('C48', '2')[1]
+    assert pad('R103', '1')[1] < pad('R103', '2')[1]
+    assert abs(pad('D6', '3')[0] - pad('J11', 'A1')[0]) < 0.01
+    assert abs(pad('D7', '8')[0] - pad('J11', 'A12')[0]) < 0.01
+    assert pad('D6', '10')[1] < pad('D6', '1')[1]
+    assert pad('D7', '1')[1] < pad('D7', '10')[1]
+    
+    AX = (pad('J11', 'A1')[0] + pad('J11', 'A12')[0]) / 2   # J11 symmetry axis
+    
+    N_ = {
+        'TX1mP': '/USB/USBSS_TX1_P', 'TX1mN': '/USB/USBSS_TX1_N',
+        'TX2mP': '/USB/USBSS_TX2_P', 'TX2mN': '/USB/USBSS_TX2_N',
+        'RX1mP': '/USB/USBSS_RX1_P', 'RX1mN': '/USB/USBSS_RX1_N',
+        'RX2mP': '/USB/USBSS_RX2_P', 'RX2mN': '/USB/USBSS_RX2_N',
+        'TX1cP': '/USB/C_USBSS_TX1_P', 'TX1cN': '/USB/C_USBSS_TX1_N',
+        'TX2cP': '/USB/C_USBSS_TX2_P', 'TX2cN': '/USB/C_USBSS_TX2_N',
+        'RX1cP': '/USB/C_USBSS_RX1_P', 'RX1cN': '/USB/C_USBSS_RX1_N',
+        'RX2cP': '/USB/C_USBSS_RX2_P', 'RX2cN': '/USB/C_USBSS_RX2_N',
+        'TX6sP': 'USBSS_TX6_P', 'TX6sN': 'USBSS_TX6_N',
+        'RX6sP': 'USBSS_RX6_P', 'RX6sN': 'USBSS_RX6_N',
+        'TX6cP': '/USB/C_USBSS_TX6_P', 'TX6cN': '/USB/C_USBSS_TX6_N',
+        'RX6cP': '/USB/C_USBSS_RX6_P', 'RX6cN': '/USB/C_USBSS_RX6_N',
+        'DP': 'USB1_D_P', 'DN': 'USB1_D_N',
+    }
+    
+    
+    def check(ref, num, key):
+        assert padnet(ref, num) == N_[key], (ref, num, padnet(ref, num), key)
+    
+    
+    # =============================================================================
+    # 1. J11 <-> ESD arrays
+    # =============================================================================
+    # flow-through links across each ESD channel
+    for a, b in (('10', '1'), ('9', '2'), ('7', '4'), ('6', '5')):
+        track(padnet('D6', a), F, [pad('D6', a), pad('D6', b)])
+    track('GND', F, [pad('D6', '8'), pad('D6', '3')], W_GND)
+    for a, b in (('5', '6'), ('4', '7'), ('2', '9'), ('1', '10')):
+        track(padnet('D7', a), F, [pad('D7', a), pad('D7', b)])
+    track('GND', F, [pad('D7', '3'), pad('D7', '8')], W_GND)
+    
+    # SMD row of J11: TX1 on A2/A3, RX2 on A10/A11, ground on A1/A12
+    check('D6', '4', 'TX1cP'); check('J11', 'A2', 'TX1cP')
+    track(N_['TX1cP'], F, [pad('D6', '4'), pad('J11', 'A2')])
+    track(N_['TX1cN'], F, [pad('D6', '5'), pad('J11', 'A3')])
+    track(N_['RX2cN'], F, [pad('D7', '6'), pad('J11', 'A10')])
+    track(N_['RX2cP'], F, [pad('D7', '7'), pad('J11', 'A11')])
+    track('GND', F, [pad('D6', '3'), pad('J11', 'A1'), pad('J11', 'B12')], W_GND)
+    track('GND', F, [pad('D7', '8'), pad('J11', 'A12'), pad('J11', 'B1')], W_GND)
+    
+    
+    def th_row_pair(side, net_p, net_n, esd, pin_p, pin_n, th_p, th_n, slot, gnd_th):
+        """ESD array -> via pair -> B.Cu -> lower through-hole row of J11.
+    
+        Written for the left side (RX1); side=-1 mirrors it about the J11 axis (TX2).
+        The pair passes between the shell stake and the outer ground pin, turns
+        under the pin row and comes up into the two pins from below.
+        """
+        def m(pts):
+            return pts if side > 0 else mirror(pts, AX)
+    
+        def mp(p):
+            return p if side > 0 else (2 * AX - p[0], p[1])
+    
+        pp, pn = mp(pad(esd, pin_p)), mp(pad(esd, pin_n))       # in left-side frame
+        tp, tn = mp(pad('J11', th_p)), mp(pad('J11', th_n))
+        a1x = mp(pad('J11', 'A1' if side > 0 else 'A12'))[0]
+        # vias: P via as close to the A1 pad as clearance allows, N via 0.7 mm west
+        vy = 117.9
+        vpx = a1x - 0.15 - 0.14 - VIA_D / 2
+        vnx = vpx - 0.70
+        track(net_p, F, m([pp, (pp[0], 117.28), (vpx, 117.28 + (pp[0] - vpx)), (vpx, vy)]))
+        track(net_n, F, m([pn, (pn[0], 117.28), (vnx, 117.28 + (pn[0] - vnx)), (vnx, vy)]))
+        via(net_p, *mp((vpx, vy)))
+        via(net_n, *mp((vnx, vy)))
+    
+        # B.Cu: gap between the stake slot's top arc and the outer ground pin
+        sl = mp(pad('J11', slot)) if isinstance(slot, str) else mp(slot)
+        arc = (sl[0], sl[1] - 0.3)            # centre of the slot pad's top arc (r = 0.5)
+        g = mp(pad('J11', gnd_th))            # r = 0.325
+        dx, dy = g[0] - arc[0], g[1] - arc[1]
+        dist = math.hypot(dx, dy)
+        nx, ny = dx / dist, dy / dist
+        mid_t = (0.5 + dist - 0.325) / 2
+        M = (arc[0] + nx * mid_t, arc[1] + ny * mid_t)
+        ux, uy = -ny, nx                      # direction through the gap (southwards)
+        if uy < 0:
+            ux, uy = -ux, -uy
+        cx = (vpx + vnx) / 2
+        y0 = vy + 0.4 + (vpx - vnx) / 2 - H   # where the two traces are coupled
+        t1 = (M[0] - cx) / ux
+        y1 = M[1] - t1 * uy
+        yn = tp[1] + 0.325 + GAP + W_DP / 2 + 0.085   # N passes below the P pin
+        ye = yn - H
+        t2 = (ye - M[1]) / uy
+        E = (M[0] + t2 * ux, ye)
+        centre = [(cx, y0), (cx, y1), E, (E[0] + 1.0, ye)]
+        right, left = pair(centre)            # heading south: right = west = N
+        # P: inner trace, hooks up into the nearer pin
+        xp = tp[0] + tp[1] - (ye - H)
+        lp = [(vpx, vy), (vpx, vy + 0.4)] + left[:-1] + [(xp, ye - H), tp]
+        xn = tn[0] + tn[1] - (ye + H)
+        ln = [(vnx, vy), (vnx, vy + 0.4)] + right[:-1] + [(xn, ye + H), tn]
+        track(net_p, B, m(lp))
+        track(net_n, B, m(ln))
+    
+    
+    check('D6', '1', 'RX1cN'); check('D6', '2', 'RX1cP')
+    check('J11', 'B11', 'RX1cP'); check('J11', 'B10', 'RX1cN')
+    slotL = min((p for p in board.FindFootprintByReference('J11').Pads()
+                 if p.GetNumber() == 'SH' and ToMM(p.GetSizeY()) > 1.0),
+                key=lambda p: (p.GetPosition().x, p.GetPosition().y))
+    slotL = (ToMM(slotL.GetPosition().x), ToMM(slotL.GetPosition().y))
+    th_row_pair(+1, N_['RX1cP'], N_['RX1cN'], 'D6', '2', '1', 'B11', 'B10', slotL, 'B12')
+    check('D7', '9', 'TX2cP'); check('D7', '10', 'TX2cN')
+    check('J11', 'B2', 'TX2cP'); check('J11', 'B3', 'TX2cN')
+    slotR = (2 * AX - slotL[0], slotL[1])
+    th_row_pair(-1, N_['TX2cP'], N_['TX2cN'], 'D7', '9', '10', 'B2', 'B3', slotR, 'B1')
+    
+    # =============================================================================
+    # 2. passives <-> ESD arrays (short individual links)
+    # =============================================================================
+    def drop(net, a, b, ydiag_end=None):
+        """Vertical - 45deg - vertical link from pad a down to pad b."""
+        dx = b[0] - a[0]
+        ye = (b[1] - 0.30) if ydiag_end is None else ydiag_end
+        ys = ye - abs(dx)
+        track(net, F, [a, (a[0], ys), (b[0], ye), b])
+    
+    
+    drop(N_['RX1cN'], pad('R104', '2'), pad('D6', '10'))
+    drop(N_['RX1cP'], pad('R106', '2'), pad('D6', '9'))
+    drop(N_['TX1cP'], pad('C48', '2'), pad('D6', '7'))
+    drop(N_['TX1cN'], pad('C50', '2'), pad('D6', '6'))
+    drop(N_['RX2cN'], pad('R109', '2'), pad('D7', '5'))
+    drop(N_['RX2cP'], pad('R110', '2'), pad('D7', '4'))
+    drop(N_['TX2cP'], pad('C53', '2'), pad('D7', '2'))
+    drop(N_['TX2cN'], pad('C54', '2'), pad('D7', '1'))
+    
+    # =============================================================================
+    # 3. mux connector side -> passives
+    # =============================================================================
+    def fan_to_pads(net_r, net_l, right, left, pr, pl, yf):
+        """Finish a southbound pair: spread from the coupled pitch into two pads."""
+        r = right[:-1] + [(right[-1][0], yf), (pr[0], yf + abs(pr[0] - right[-1][0])), pr]
+        l = left[:-1] + [(left[-1][0], yf), (pl[0], yf + abs(pl[0] - left[-1][0])), pl]
+        return r, l
+    
+    
+    def south_pair(net_w, net_e, pin_w, pin_e, turn_y, block_w, block_e, layer=F, yfan=112.5):
+        """Pair leaving two mux pins southwards, jogging at 45deg to a part pair."""
+        cx0 = (pin_w[0] + pin_e[0]) / 2
+        cx1 = (block_w[0] + block_e[0]) / 2
+        ys = max(pin_w[1], pin_e[1]) + 0.25 + 0.21
+        yc = ys + (pin_e[0] - pin_w[0]) / 2 - H     # traces reach coupled pitch here
+        centre = [(cx0, yc), (cx0, turn_y), (cx1, turn_y + abs(cx1 - cx0)), (cx1, yfan + 0.5)]
+        right, left = pair(centre)                  # heading south: right = west
+        r, l = fan_to_pads(net_w, net_e, right, left, block_w, block_e, yfan)
+        track(net_w, layer, [pin_w, (pin_w[0], ys)] + r)
+        track(net_e, layer, [pin_e, (pin_e[0], ys)] + l)
+    
+    
+    check('IC7', '16', 'TX1mN'); check('C48', '1', 'TX1mN'); check('C50', '1', 'TX1mP')
+    south_pair(N_['TX1mN'], N_['TX1mP'], pad('IC7', '16'), pad('IC7', '17'), YIC + 1.9,
+               pad('C48', '1'), pad('C50', '1'))
+    check('IC7', '18', 'RX2mN'); check('R109', '1', 'RX2mN')
+    south_pair(N_['RX2mN'], N_['RX2mP'], pad('IC7', '18'), pad('IC7', '19'), YIC + 2.8,
+               pad('R109', '1'), pad('R110', '1'))
+    check('IC7', '20', 'TX2mN'); check('C53', '1', 'TX2mN'); check('C54', '1', 'TX2mP')
+    south_pair(N_['TX2mN'], N_['TX2mP'], pad('IC7', '20'), pad('IC7', '21'), YIC + 1.9,
+               pad('C53', '1'), pad('C54', '1'))
+    
+    # RX1 leaves the west side of the mux, then turns south
+    check('IC7', '14', 'RX1mN'); check('IC7', '15', 'RX1mP'); check('R104', '1', 'RX1mN')
+    p14, p15 = pad('IC7', '14'), pad('IC7', '15')
+    bw, be = pad('R104', '1'), pad('R106', '1')
+    xs = p14[0] - 0.25 - 0.06
+    xc = xs - ((p15[1] - p14[1]) / 2 - H)
+    cy = (p14[1] + p15[1]) / 2
+    bx = (bw[0] + be[0]) / 2
+    xt = xc - 0.33
+    centre = [(xc, cy), (xt, cy), (bx, cy + (xt - bx)), (bx, 113.0)]
+    right, left = pair(centre)       # heading west: right = north = N
+    r, l = fan_to_pads(None, None, right, left, bw, be, 112.5)
+    track(N_['RX1mN'], F, [p14, (xs, p14[1])] + r)
+    track(N_['RX1mP'], F, [p15, (xs, p15[1])] + l)
+    
+    # =============================================================================
+    # 4. SoM-side 0R links -> mux
+    # =============================================================================
+    check('R108', '2', 'RX6cN'); check('IC7', '10', 'RX6cN')
+    check('R107', '2', 'RX6cP'); check('IC7', '9', 'RX6cP')
+    check('R105', '2', 'TX6cN'); check('IC7', '7', 'TX6cN')
+    check('R103', '2', 'TX6cP'); check('IC7', '6', 'TX6cP')
+    YD = YIC - 1.203 - 0.25 - 0.42           # 45deg jog finishes here, above the pins
+    for ref, pin, key in (('R108', '10', 'RX6cN'), ('R107', '9', 'RX6cP'),
+                          ('R105', '7', 'TX6cN'), ('R103', '6', 'TX6cP')):
+        drop(N_[key], pad(ref, '2'), pad('IC7', pin), YD)
+    
+    # =============================================================================
+    # 5. J15 -> 0R links
+    # =============================================================================
+    # --- TX6: inner row.  Leaves the pads northwards (under the socket body),
+    # runs east between the two pad rows and comes out through the key gap.  The
+    # half turn swaps the pair order to what the mux needs without any via.
+    check('J15', '168', 'TX6sP'); check('J15', '166', 'TX6sN')
+    pP, pN = pad('J15', '168'), pad('J15', '166')      # P west, N east
+    assert pP[0] < pN[0]
+    k146, k144 = pad('J15', '146'), pad('J15', '144')
+    XG = (k146[0] + k144[0]) / 2                        # key gap centre
+    ytop = pP[1] - 0.875                                # north end of the pads
+    yl = ytop - 0.15
+    ycpl = yl - ((pN[0] - pP[0]) / 2 - H)
+    cxp = (pP[0] + pN[0]) / 2
+    YCH = ytop - 0.65                                   # east-west run in the channel
+    tw, te = pad('R105', '1'), pad('R103', '1')
+    cxt = (tw[0] + te[0]) / 2
+    YJ = 96.3
+    centre = [(cxp, ycpl), (cxp, YCH + 0.3), (cxp + 0.3, YCH), (XG - 0.3, YCH), (XG, YCH + 0.3),
+              (XG, YJ), (cxt, YJ + (cxt - XG)), (cxt, YR - 1.0)]
+    right, left = pair(centre)        # heading north: right = east = N
+    TX6_N_PTS = [pN, (pN[0], yl)] + right
+    TX6_P_PTS = [pP, (pP[0], yl)] + left
+    rN = TX6_N_PTS[:-1] + [(TX6_N_PTS[-1][0], YR - 1.45), (tw[0], YR - 1.45 + abs(tw[0] - TX6_N_PTS[-1][0])), tw]
+    rP = TX6_P_PTS[:-1] + [(TX6_P_PTS[-1][0], YR - 1.45), (te[0], YR - 1.45 + abs(te[0] - TX6_P_PTS[-1][0])), te]
+    track(N_['TX6sN'], F, rN)
+    track(N_['TX6sP'], F, rP)
+    
+    # --- RX6: outer row.  In-line via pair right below the pads swaps the pair
+    # order symmetrically, then B.Cu (over the In6 ground plane) down to the links.
+    check('J15', '163', 'RX6sP'); check('J15', '161', 'RX6sN')
+    qP, qN = pad('J15', '163'), pad('J15', '161')      # P west, N east
+    assert qP[0] < qN[0]
+    ybot = qP[1] + 0.875                                # south end of the pads
+    cxq = (qP[0] + qN[0]) / 2
+    V1 = (cxq, ybot + 1.55)                             # N via (north)
+    V2 = (cxq, ybot + 2.30)                             # P via (south)
+    SW = 0.46                                           # swing around the other via
+    track(N_['RX6sN'], F, [qN, (qN[0], V1[1] - (qN[0] - V1[0])), V1])
+    track(N_['RX6sP'], F, [qP, (qP[0], V1[1] - 0.65), (V1[0] - SW, V1[1] - 0.65 + (qP[0] - (V1[0] - SW))),
+                           (V1[0] - SW, V2[1] - SW), V2])
+    via(N_['RX6sN'], *V1)
+    via(N_['RX6sP'], *V2)
+    rw, re_ = pad('R108', '1'), pad('R107', '1')
+    cxr = (rw[0] + re_[0]) / 2
+    XB = 116.44                                         # between inner-row ground vias
+    YV = YR - 1.8                                       # via pair in front of the links
+    VN = (cxr - 0.375, YV)
+    VP = (cxr + 0.375, YV)
+    yc0 = V2[1] + 1.05
+    YJ2 = YV - 0.45 - (0.375 - H) - 0.15 - (cxr - XB)
+    centre = [(XB, yc0), (XB, YJ2), (cxr, YJ2 + (cxr - XB)), (cxr, YV - 0.2)]
+    right, left = pair(centre)        # heading south: right = west = N
+    # N: from V1, swing west around V2, join the pair
+    nB = [V1, (V1[0] - SW, V1[1] + SW), (V1[0] - SW, right[0][1] - (right[0][0] - (V1[0] - SW)))] + right
+    pB = [V2, (V2[0], left[0][1] - (left[0][0] - V2[0]))] + left
+    yf = YV - 0.45 - (0.375 - H)
+    nB = nB[:-1] + [(nB[-1][0], yf), (VN[0], yf + (nB[-1][0] - VN[0])), VN]
+    pB = pB[:-1] + [(pB[-1][0], yf), (VP[0], yf + (VP[0] - pB[-1][0])), VP]
+    track(N_['RX6sN'], B, nB)
+    track(N_['RX6sP'], B, pB)
+    via(N_['RX6sN'], *VN)
+    via(N_['RX6sP'], *VP)
+    track(N_['RX6sN'], F, [VN, (VN[0], YV + 0.55), (rw[0], YV + 0.55 + (VN[0] - rw[0])), rw])
+    track(N_['RX6sP'], F, [VP, (VP[0], YV + 0.55), (re_[0], YV + 0.55 + (re_[0] - VP[0])), re_])
+    # ground return vias beside the signal vias
+    via('GND', VN[0] - 0.85, YV)
+    via('GND', VP[0] + 0.85, YV)
+    
+    # --- USB1 D+/D-: outer row -> vias -> B.Cu -> J11
+    check('J15', '117', 'DP'); check('J15', '115', 'DN')
+    uP, uN = pad('J15', '117'), pad('J15', '115')      # P west, N east
+    assert uP[0] < uN[0]
+    cxu = (uP[0] + uN[0]) / 2
+    YU = ybot + 1.35
+    UVP, UVN = (cxu - 0.375, YU), (cxu + 0.375, YU)
+    track(N_['DP'], F, [uP, (uP[0], YU - 0.3 - 0.125), (UVP[0], YU - 0.3), UVP], W_SIG := 0.125)
+    track(N_['DN'], F, [uN, (uN[0], YU - 0.3 - 0.125), (UVN[0], YU - 0.3), UVN], 0.125)
+    via(N_['DP'], *UVP)
+    via(N_['DN'], *UVN)
+    a6, a7 = pad('J11', 'A6'), pad('J11', 'A7')
+    b6, b7 = pad('J11', 'B6'), pad('J11', 'B7')
+    cxa = (a6[0] + a7[0]) / 2
+    YVJ = 117.0
+    JVP, JVN = (cxa - 0.375, YVJ), (cxa + 0.375, YVJ)
+    YJ3 = 107.0
+    yc1 = YU + 0.4 + (0.375 - H)
+    yf3 = YVJ - 0.55 - (0.375 - H)
+    centre = [(cxu, yc1), (cxu, YJ3), (cxa, YJ3 + (cxu - cxa)), (cxa, yf3 + 0.3)]
+    right, left = pair(centre)        # heading south: right = west = P
+    dP = [UVP, (UVP[0], YU + 0.4)] + right[:-1] + [(right[-1][0], yf3), (JVP[0], yf3 + (right[-1][0] - JVP[0])), JVP]
+    dN = [UVN, (UVN[0], YU + 0.4)] + left[:-1] + [(left[-1][0], yf3), (JVN[0], yf3 + (JVN[0] - left[-1][0])), JVN]
+    track(N_['DP'], B, dP)
+    track(N_['DN'], B, dN)
+    via(N_['DP'], *JVP)
+    via(N_['DN'], *JVN)
+    # top side: vias into the A row, D- on to its second pin
+    track(N_['DP'], F, [JVP, (JVP[0], YVJ + 0.3), (a6[0], YVJ + 0.3 + (a6[0] - JVP[0])), a6])
+    track(N_['DN'], F, [JVN, (JVN[0], YVJ + 0.3), (a7[0], YVJ + 0.3 + (JVN[0] - a7[0])), a7])
+    track(N_['DN'], F, [a7, (a7[0], a7[1] + 0.6), b7])
+    # bottom side: D+ on to its second pin
+    track(N_['DP'], B, [JVP, (JVP[0], b6[1] - (b6[0] - JVP[0])), b6])
+    
+    # =============================================================================
+    # 6. ground
+    # =============================================================================
+    # mux: ground pins into the exposed pad, two vias in the exposed pad
+    ep = pad('IC7', '31')
+    track('GND', F, [pad('IC7', '13'), (ep[0] - 1.2, ep[1])], W_GND)
+    track('GND', F, [pad('IC7', '28'), (ep[0] + 1.2, ep[1])], W_GND)
+    via('GND', ep[0] - 0.9, ep[1])
+    via('GND', ep[0] + 0.9, ep[1])
+    
+    # J15: one via per ground pad, on the open end of the pad
+    j15 = board.FindFootprintByReference('J15')
+    gnd_outer, gnd_inner, tabs = [], [], []
+    for p in j15.Pads():
+        if p.GetNetname() != 'GND':
+            continue
+        c = (ToMM(p.GetPosition().x), ToMM(p.GetPosition().y))
+        if p.GetNumber() in ('261', '262'):
+            tabs.append(c)
+        elif abs(c[1] - qP[1]) < 0.01:
+            gnd_outer.append(c)
+        else:
+            gnd_inner.append(c)
+    gnd_outer.sort(); gnd_inner.sort()
+    
+    
+    def gnd_row(pads_, yv):
+        runs, cur = [], [pads_[0]]
+        for c in pads_[1:]:
+            if c[0] - cur[-1][0] < 0.6:
+                cur.append(c)
+            else:
+                runs.append(cur); cur = [c]
+        runs.append(cur)
+        for run in runs:
+            for i, c in enumerate(run):
+                track('GND', F, [c, (c[0], yv)], W_GND)
+                if len(run) == 1 or i % 2 == 0:
+                    via('GND', c[0], yv)
+            if len(run) > 1:
+                track('GND', F, [(run[0][0], yv), (run[-1][0], yv)], W_GND)
+    
+    
+    gnd_row(gnd_outer, ybot + 0.45)
+    gnd_row(gnd_inner, pP[1] + 0.875 + 0.45)
+    for c in tabs:
+        for dy in (-2.3, 2.3):
+            track('GND', F, [c, (c[0], c[1] + dy)], 0.3)
+            via('GND', c[0], c[1] + dy)
+    
+    # =============================================================================
+    # 7. fill zones, save
+    # =============================================================================
+    filler = pcbnew.ZONE_FILLER(board)
+    filler.Fill(board.Zones())
+    pcbnew.SaveBoard(DST, board)
+    
+    print('saved', DST)
+    for a, b in (('TX1mP', 'TX1mN'), ('TX1cP', 'TX1cN'), ('RX1mP', 'RX1mN'), ('RX1cP', 'RX1cN'),
+                 ('TX2mP', 'TX2mN'), ('TX2cP', 'TX2cN'), ('RX2mP', 'RX2mN'), ('RX2cP', 'RX2cN'),
+                 ('TX6sP', 'TX6sN'), ('TX6cP', 'TX6cN'), ('RX6sP', 'RX6sN'), ('RX6cP', 'RX6cN'),
+                 ('DP', 'DN')):
+        la, lb = LENGTHS.get(N_[a], 0), LENGTHS.get(N_[b], 0)
+        print(f'{N_[a]:24s} {la:7.3f}   {N_[b]:24s} {lb:7.3f}   P-N {la - lb:+.3f}')
+
+== STEP 22: Bash  Run the build script to a scratch board
+    python3 scripts/build.py work/try1.kicad_pcb 2>&1 | tail -30
+   -- result
+    File created successfully at: /home/workdir/scripts/build.py (file state is current in your context — no need to Read it back)
+   -- result
+    saved work/try1.kicad_pcb
+    /USB/USBSS_TX1_P           5.703   /USB/USBSS_TX1_N           5.677   P-N +0.026
+    /USB/C_USBSS_TX1_P         4.123   /USB/C_USBSS_TX1_N         4.123   P-N +0.000
+    /USB/USBSS_RX1_P           7.170   /USB/USBSS_RX1_N           7.605   P-N -0.436
+    /USB/C_USBSS_RX1_P         7.414   /USB/C_USBSS_RX1_N         9.079   P-N -1.665
+    /USB/USBSS_TX2_P           5.831   /USB/USBSS_TX2_N           5.831   P-N +0.000
+    /USB/C_USBSS_TX2_P         7.412   /USB/C_USBSS_TX2_N         9.077   P-N -1.664
+    /USB/USBSS_RX2_P           5.251   /USB/USBSS_RX2_N           5.251   P-N +0.000
+    /USB/C_USBSS_RX2_P         4.127   /USB/C_USBSS_RX2_N         4.127   P-N +0.000
+    USBSS_TX6_P               29.361   USBSS_TX6_N               28.490   P-N +0.872
+    /USB/C_USBSS_TX6_P         2.238   /USB/C_USBSS_TX6_N         1.969   P-N +0.270
+    USBSS_RX6_P               29.514   USBSS_RX6_N               29.612   P-N -0.098
+    /USB/C_USBSS_RX6_P         1.968   /USB/C_USBSS_RX6_N         2.209   P-N -0.241
+    USB1_D_P                  47.684   USB1_D_N                  46.239   P-N +1.445
+
+== MODEL SAYS
+    First full pass is built (placement + all routes + ground vias). Now running DRC on it and rendering to see what needs fixing.
+
+== STEP 23: Bash  Run DRC on first routed attempt
+    cat > scripts/drc.sh <<'EOF'
+    #!/bin/bash
+    # usage: drc.sh board.kicad_pcb  -> prints summary of DRC
+    B="$1"; OUT=/home/workdir/work/drc/$(basename "$B" .kicad_pcb).json
+    kicad-cli pcb drc --severity-all --format json --units mm -o "$OUT" "$B" >/dev/null 2>&1
+    python3 - "$OUT" <<'PY'
+    import json, sys
+    from collections import Counter
+    d = json.load(open(sys.argv[1]))
+    c = Counter((v['type'], v['severity']) for v in d['violations'])
+    print("violations:", dict(c))
+    print("unconnected:", len(d['unconnected_items']))
+    skip = {'lib_footprint_issues','text_height'}
+    for v in d['violations']:
+        if v['type'] in skip: continue
+        print(f"[{v['severity']}] {v['type']}: {v['description']}")
+        for i in v['items']:
+            print(f"      {i['description']} @ ({i['pos']['x']:.3f},{i['pos']['y']:.3f})")
+    for u in d['unconnected_items']:
+        print("[unconnected]", ' <-> '.join(f"{i['description']} @ ({i['pos']['x']:.3f},{i['pos']['y']:.3f})" for i in u['items']))
+    PY
+    EOF
+    chmod +x scripts/drc.sh && scripts/drc.sh work/try1.kicad_pcb 2>&1 | head -80
+   -- result
+    violations: {('clearance', 'error'): 2, ('footprint_type_mismatch', 'error'): 1, ('starved_thermal', 'error'): 4, ('isolated_copper', 'warning'): 2, ('silk_edge_clearance', 'warning'): 1, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 17, ('silk_overlap', 'warning'): 2, ('silk_over_copper', 'warning'): 7}
+    unconnected: 0
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.0480 mm)
+          Track [USBSS_RX6_N] on B.Cu, length 0.8195 mm @ (115.729,80.620)
+          Track [USBSS_RX6_P] on B.Cu, length 0.6675 mm @ (116.189,80.149)
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.0480 mm)
+          Track [USBSS_RX6_P] on B.Cu, length 0.5409 mm @ (116.189,80.817)
+          Track [USBSS_RX6_N] on B.Cu, length 14.4920 mm @ (116.308,81.199)
+    [error] footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD')
+          Footprint J11 @ (122.460,124.030)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In6_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In6_GND.Cu, priority 100 @ (175.194,129.396)
+          PTH pad SH [GND] of J11 @ (120.459,119.643)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In4_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In4_GND.Cu, priority 0 @ (175.174,129.396)
+          PTH pad SH [GND] of J11 @ (120.459,119.643)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In6_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In6_GND.Cu, priority 100 @ (175.194,129.396)
+          PTH pad SH [GND] of J11 @ (124.459,119.643)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In4_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In4_GND.Cu, priority 0 @ (175.174,129.396)
+          PTH pad SH [GND] of J11 @ (124.459,119.643)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1 @ (175.174,129.396)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0 @ (138.414,79.511)
+    [warning] silk_edge_clearance: Silkscreen clipped by board edge
+          Segment on Edge.Cuts @ (74.958,74.906)
+          Reference field of J15 @ (90.533,75.758)
+    [warning] silk_overlap: Silkscreen clearance
+          Reference field of C53 @ (126.480,110.970)
+          Reference field of R109 @ (123.045,112.520)
+    [warning] silk_overlap: Silkscreen clearance
+          Segment of D7 on F.Silkscreen @ (123.811,116.898)
+          Reference field of R110 @ (123.086,116.070)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of R110 @ (123.086,116.070)
+          Pad 2 [/USB/C_USBSS_TX2_P] of D7 on F.Cu @ (125.709,116.013)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of D6 @ (120.197,117.920)
+    ... (16 more lines; use --full)
+
+== STEP 24: Bash  Render first attempt and crop the USB region
+    cat > scripts/render.sh <<'EOF'
+    #!/bin/bash
+    # usage: render.sh board outdir  -> per-layer PNGs + combined
+    B="$1"; O="$2"; mkdir -p "$O"
+    kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu,In4.Cu,In6.Cu,In1.Cu --common-layers Edge.Cuts \
+       --page-size-mode 2 --exclude-drawing-sheet -o "$O/" "$B" >/dev/null 2>&1
+    kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,F.CrtYd,Edge.Cuts \
+       --page-size-mode 2 --exclude-drawing-sheet -o "$O/all.svg" "$B" >/dev/null 2>&1
+    ls "$O"
+    EOF
+    chmod +x scripts/render.sh && scripts/render.sh work/try1.kicad_pcb work/r1 && cat > scripts/crop.py <<'EOF'
+    import sys, subprocess
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    # usage: crop.py svg out.png x0 y0 x1 y1 [px_per_mm]
+    svg, out, x0, y0, x1, y1 = sys.argv[1], sys.argv[2], *map(float, sys.argv[3:7])
+    ppm = float(sys.argv[7]) if len(sys.argv) > 7 else 40
+    # board bbox (edge cuts incl. line width)
+    BX0, BY0, BX1, BY1 = 74.8984, 74.84601, 175.244, 129.96603
+    import re
+    t = open(svg).read(2000)
+    m = re.search(r'viewBox="([\d\.\-e ]+)"', t)
+    vb = list(map(float, m.group(1).split()))
+    W = int((vb[2]) * ppm); 
+    subprocess.run(['rsvg-convert', '-w', str(W), '-b', 'white', svg, '-o', '/tmp/_big.png'], check=True)
+    im = Image.open('/tmp/_big.png')
+    sx = im.size[0] / vb[2]; sy = im.size[1] / vb[3]
+    # svg user units are mm with origin at vb[0], vb[1]
+    box = (int((x0 - vb[0]) * sx), int((y0 - vb[1]) * sy), int((x1 - vb[0]) * sx), int((y1 - vb[1]) * sy))
+    im.crop(box).save(out)
+    print(out, im.size, box, vb)
+    EOF
+    python3 scripts/crop.py work/r1/all.svg work/r1/all_usb.png 110 74.5 134 122 36
+   -- result
+    all.svg
+    try1-B_Cu.svg
+    try1-F_Cu.svg
+    try1-In1_5V0_SYS_VIN_Cu.svg
+    try1-In4_GND_Cu.svg
+    try1-In6_GND_Cu.svg
+    work/r1/all_usb.png (3607, 1980) (3959, 2682, 4823, 4392) [0.0, 0.0, 100.203, 54.991]
+
+== MODEL SAYS
+    First pass is nearly clean: everything connects, only two clearance errors (at the RX6 via swap) plus the pre-existing J11 ones. Fixing my crop tool so I can inspect the routing visually.
+
+== STEP 25: Bash  Fix crop origin and crop the USB region
+    sed -i 's/^box = .*/OX, OY = 74.9584, 74.906\nbox = (int((x0 - OX) * sx), int((y0 - OY) * sy), int((x1 - OX) * sx), int((y1 - OY) * sy))/' scripts/crop.py && python3 scripts/crop.py work/r1/all.svg work/r1/all_usb.png 111 75 135 122 34 && python3 -c "
+    from PIL import Image
+    im = Image.open('/home/workdir/work/r1/all_usb.png'); print(im.size)"
+   -- result
+    work/r1/all_usb.png (3406, 1870) (1225, 3, 2040, 1601) [0.0, 0.0, 100.203, 54.991]
+    (815, 1598)
+
+== STEP 26: Read  /home/workdir/work/r1/all_usb.png
+    {
+      "file_path": "/home/workdir/work/r1/all_usb.png"
+    }
+   -- result
+    [image]
+
+== MODEL THINKS
+    The layout checks out, so I'm staggering the passives, fixing the RX6 via clearance, and adding length compensation on the J11 and J15 legs.
+    
+
+== STEP 27: Write  /home/workdir/scripts/build.py
+    #!/usr/bin/env python3
+    """Place the 16 loose parts and route the USB section of the Jetson Nano baseboard.
+    
+    Reads the pristine board from orig/, writes the finished board (default: into project/).
+    All coordinates are millimetres in board space (x right, y down).
+    """
+    import math
+    import sys
+    
+    import pcbnew
+    from pcbnew import FromMM, ToMM, VECTOR2I
+    
+    SRC = '/home/workdir/orig/jetson-nano-baseboard.kicad_pcb'
+    DST = sys.argv[1] if len(sys.argv) > 1 else '/home/workdir/project/jetson-nano-baseboard.kicad_pcb'
+    
+    board = pcbnew.LoadBoard(SRC)
+    F, B = pcbnew.F_Cu, pcbnew.B_Cu
+    
+    # ---- project rules (Default net class) -------------------------------------
+    W_DP = 0.138          # differential pair track width
+    GAP = 0.125           # differential pair gap
+    PITCH = W_DP + GAP    # centre-to-centre
+    H = PITCH / 2
+    W_GND = 0.2
+    VIA_D, VIA_DRILL = 0.5, 0.15
+    VIA_CLR = VIA_D / 2 + 0.125 + W_DP / 2 + 0.016   # track centre to foreign via centre
+    
+    
+    # ---- helpers ----------------------------------------------------------------
+    def P(x, y):
+        return VECTOR2I(FromMM(x), FromMM(y))
+    
+    
+    def place(ref, x, y, rot):
+        fp = board.FindFootprintByReference(ref)
+        assert not fp.IsLocked(), ref
+        fp.SetPosition(P(x, y))
+        fp.SetOrientationDegrees(rot)
+        return fp
+    
+    
+    def pad(ref, num):
+        fp = board.FindFootprintByReference(ref)
+        for p in fp.Pads():
+            if p.GetNumber() == num:
+                c = p.GetPosition()
+                return (ToMM(c.x), ToMM(c.y))
+        raise KeyError((ref, num))
+    
+    
+    def padnet(ref, num):
+        fp = board.FindFootprintByReference(ref)
+        for p in fp.Pads():
+            if p.GetNumber() == num:
+                return p.GetNetname()
+        raise KeyError((ref, num))
+    
+    
+    def netinfo(name):
+        n = board.FindNet(name)
+        assert n is not None and n.GetNetCode() > 0, name
+        return n
+    
+    
+    def plen(pts):
+        return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+    
+    
+    LENGTHS = {}
+    DRY = False
+    
+    
+    def track(net, layer, pts, w=W_DP):
+        pts = [(round(x, 6), round(y, 6)) for x, y in pts]
+        if DRY:
+            return plen(pts)
+        ni = netinfo(net)
+        for a, b in zip(pts, pts[1:]):
+            if a == b:
+                continue
+            t = pcbnew.PCB_TRACK(board)
+            t.SetStart(P(*a))
+            t.SetEnd(P(*b))
+            t.SetWidth(FromMM(w))
+            t.SetLayer(layer)
+            t.SetNet(ni)
+            board.Add(t)
+        LENGTHS[net] = LENGTHS.get(net, 0.0) + plen(pts)
+        return plen(pts)
+    
+    
+    def via(net, x, y):
+        if DRY:
+            return (x, y)
+        v = pcbnew.PCB_VIA(board)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetPosition(P(x, y))
+        v.SetLayerPair(F, B)
+        v.SetWidth(F, FromMM(VIA_D))
+        v.SetDrill(FromMM(VIA_DRILL))
+        v.SetNet(netinfo(net))
+        board.Add(v)
+        return (x, y)
+    
+    
+    def offset(pts, d):
+        """Offset a polyline by d to the right of the travel direction (mitred)."""
+        segs = []
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            L = math.hypot(x1 - x0, y1 - y0)
+            tx, ty = (x1 - x0) / L, (y1 - y0) / L
+            nx, ny = -ty, tx
+            segs.append(((x0 + nx * d, y0 + ny * d), (x1 + nx * d, y1 + ny * d), (tx, ty)))
+        out = [segs[0][0]]
+        for (p, pe, t1), (q, _, t2) in zip(segs, segs[1:]):
+            den = t1[0] * t2[1] - t1[1] * t2[0]
+            if abs(den) < 1e-9:
+                out.append(pe)
+            else:
+                a = ((q[0] - p[0]) * t2[1] - (q[1] - p[1]) * t2[0]) / den
+                out.append((p[0] + a * t1[0], p[1] + a * t1[1]))
+        out.append(segs[-1][1])
+        return out
+    
+    
+    def pair(centre):
+        """Return (right, left) polylines of a coupled pair along a centre line."""
+        return offset(centre, H), offset(centre, -H)
+    
+    
+    def mirror(pts, axis):
+        return [(2 * axis - x, y) for x, y in pts]
+    
+    
+    def fan_to_pads(right, left, pr, pl, yf):
+        """Finish a southbound pair: spread from the coupled pitch into two pads."""
+        r = right[:-1] + [(right[-1][0], yf), (pr[0], yf + abs(pr[0] - right[-1][0])), pr]
+        l = left[:-1] + [(left[-1][0], yf), (pl[0], yf + abs(pl[0] - left[-1][0])), pl]
+        return r, l
+    
+    
+    def drop(net, a, b, ydiag_end=None):
+        """Vertical - 45deg - vertical link from pad a down to pad b."""
+        dx = b[0] - a[0]
+        ye = (b[1] - 0.30) if ydiag_end is None else ydiag_end
+        ys = ye - abs(dx)
+        return track(net, F, [a, (a[0], ys), (b[0], ye), b])
+    
+    
+    # ---- placement ----------------------------------------------------------------
+    # SoM socket along the top edge; the module lies over the board towards J11.
+    place('J15', 125.07, 89.0, 0)
+    
+    # USB-C mux: SoM side faces J15 (north), connector side faces J11 (south).
+    XIC, YIC = 124.2, 106.8
+    place('IC7', XIC, YIC, 270)
+    PIN_N = YIC - 1.203                   # y of the north pin row
+    p10, p9, p7, p6 = (pad('IC7', n) for n in ('10', '9', '7', '6'))
+    
+    # 0R links on the SoM side of the mux (pad 1 north), two staggered pairs so
+    # that each pair sits centred on its mux pins.
+    YR2 = 103.9                           # TX6 links, next to the mux
+    YR1 = YR2 - 2.05                      # RX6 links
+    cx_rx = (p10[0] + p9[0]) / 2
+    cx_tx = (p7[0] + p6[0]) / 2 + 0.10
+    place('R108', cx_rx - 0.525, YR1, 270)   # RX6_N
+    place('R107', cx_rx + 0.525, YR1, 270)   # RX6_P
+    place('R105', cx_tx - 0.525, YR2, 270)   # TX6_N
+    place('R103', cx_tx + 0.525, YR2, 270)   # TX6_P
+    
+    # ESD arrays straight above the J11 pads they protect (ground pin over A1/A12).
+    place('D6', 119.709, 116.4, 90)
+    place('D7', 125.209, 116.4, 270)
+    
+    # AC coupling caps / 0R links between mux and ESD arrays (pad 1 north), each
+    # pair centred on its ESD channel; outer pairs one row up.
+    YL = 113.9
+    YU = YL - 2.1
+    
+    
+    def centre_x(ref, a, b):
+        return (pad(ref, a)[0] + pad(ref, b)[0]) / 2
+    
+    
+    c = centre_x('D6', '10', '9')
+    place('R104', c - 0.525, YU, 270)     # RX1_N
+    place('R106', c + 0.525, YU, 270)     # RX1_P
+    c = centre_x('D6', '7', '6')
+    place('C48', c - 0.525, YL, 270)      # TX1_N -> C_TX1_P
+    place('C50', c + 0.525, YL, 270)      # TX1_P -> C_TX1_N
+    c = centre_x('D7', '5', '4')
+    place('R109', c - 0.525, YL, 270)     # RX2_N
+    place('R110', c + 0.525, YL, 270)     # RX2_P
+    c = centre_x('D7', '2', '1')
+    place('C53', c - 0.525, YU, 270)      # TX2_N -> C_TX2_P
+    place('C54', c + 0.525, YU, 270)      # TX2_P -> C_TX2_N
+    
+    # sanity: orientation assumptions used by the routing below
+    assert pad('C48', '1')[1] < pad('C48', '2')[1]
+    assert pad('R103', '1')[1] < pad('R103', '2')[1]
+    assert abs(pad('D6', '3')[0] - pad('J11', 'A1')[0]) < 0.01
+    assert abs(pad('D7', '8')[0] - pad('J11', 'A12')[0]) < 0.01
+    assert pad('D6', '10')[1] < pad('D6', '1')[1]
+    assert pad('D7', '1')[1] < pad('D7', '10')[1]
+    
+    AX = (pad('J11', 'A1')[0] + pad('J11', 'A12')[0]) / 2   # J11 symmetry axis
+    
+    N_ = {
+        'TX1mP': '/USB/USBSS_TX1_P', 'TX1mN': '/USB/USBSS_TX1_N',
+        'TX2mP': '/USB/USBSS_TX2_P', 'TX2mN': '/USB/USBSS_TX2_N',
+        'RX1mP': '/USB/USBSS_RX1_P', 'RX1mN': '/USB/USBSS_RX1_N',
+        'RX2mP': '/USB/USBSS_RX2_P', 'RX2mN': '/USB/USBSS_RX2_N',
+        'TX1cP': '/USB/C_USBSS_TX1_P', 'TX1cN': '/USB/C_USBSS_TX1_N',
+        'TX2cP': '/USB/C_USBSS_TX2_P', 'TX2cN': '/USB/C_USBSS_TX2_N',
+        'RX1cP': '/USB/C_USBSS_RX1_P', 'RX1cN': '/USB/C_USBSS_RX1_N',
+        'RX2cP': '/USB/C_USBSS_RX2_P', 'RX2cN': '/USB/C_USBSS_RX2_N',
+        'TX6sP': 'USBSS_TX6_P', 'TX6sN': 'USBSS_TX6_N',
+        'RX6sP': 'USBSS_RX6_P', 'RX6sN': 'USBSS_RX6_N',
+        'TX6cP': '/USB/C_USBSS_TX6_P', 'TX6cN': '/USB/C_USBSS_TX6_N',
+        'RX6cP': '/USB/C_USBSS_RX6_P', 'RX6cN': '/USB/C_USBSS_RX6_N',
+        'DP': 'USB1_D_P', 'DN': 'USB1_D_N',
+    }
+    
+    
+    def check(ref, num, key):
+        assert padnet(ref, num) == N_[key], (ref, num, padnet(ref, num), key)
+    
+    
+    def L(key):
+        return LENGTHS.get(N_[key], 0.0)
+    
+    
+    # =============================================================================
+    # 1. J11 <-> ESD arrays (top side)
+    # =============================================================================
+    # flow-through links across each ESD channel
+    for a, b in (('10', '1'), ('9', '2'), ('7', '4'), ('6', '5')):
+        track(padnet('D6', a), F, [pad('D6', a), pad('D6', b)])
+    track('GND', F, [pad('D6', '8'), pad('D6', '3')], W_GND)
+    for a, b in (('5', '6'), ('4', '7'), ('2', '9'), ('1', '10')):
+        track(padnet('D7', a), F, [pad('D7', a), pad('D7', b)])
+    track('GND', F, [pad('D7', '3'), pad('D7', '8')], W_GND)
+    
+    # SMD row of J11: TX1 on A2/A3, RX2 on A10/A11, ground on A1/A12
+    check('D6', '4', 'TX1cP'); check('J11', 'A2', 'TX1cP')
+    check('D7', '6', 'RX2cN'); check('J11', 'A10', 'RX2cN')
+    track(N_['TX1cP'], F, [pad('D6', '4'), pad('J11', 'A2')])
+    track(N_['TX1cN'], F, [pad('D6', '5'), pad('J11', 'A3')])
+    track(N_['RX2cN'], F, [pad('D7', '6'), pad('J11', 'A10')])
+    track(N_['RX2cP'], F, [pad('D7', '7'), pad('J11', 'A11')])
+    track('GND', F, [pad('D6', '3'), pad('J11', 'A1'), pad('J11', 'B12')], W_GND)
+    track('GND', F, [pad('D7', '8'), pad('J11', 'A12'), pad('J11', 'B1')], W_GND)
+    
+    # =============================================================================
+    # 2. passives <-> ESD arrays (short symmetric links)
+    # =============================================================================
+    YJOG = YL - 0.95                       # upper-row links finish their jog here
+    check('R104', '2', 'RX1cN'); check('D6', '10', 'RX1cN'); check('R106', '2', 'RX1cP')
+    drop(N_['RX1cN'], pad('R104', '2'), pad('D6', '10'), YJOG)
+    drop(N_['RX1cP'], pad('R106', '2'), pad('D6', '9'), YJOG)
+    check('C48', '2', 'TX1cP'); check('D6', '7', 'TX1cP')
+    drop(N_['TX1cP'], pad('C48', '2'), pad('D6', '7'))
+    drop(N_['TX1cN'], pad('C50', '2'), pad('D6', '6'))
+    check('R109', '2', 'RX2cN'); check('D7', '5', 'RX2cN')
+    drop(N_['RX2cN'], pad('R109', '2'), pad('D7', '5'))
+    drop(N_['RX2cP'], pad('R110', '2'), pad('D7', '4'))
+    check('C53', '2', 'TX2cP'); check('D7', '2', 'TX2cP'); check('C54', '2', 'TX2cN')
+    drop(N_['TX2cP'], pad('C53', '2'), pad('D7', '2'), YJOG)
+    drop(N_['TX2cN'], pad('C54', '2'), pad('D7', '1'), YJOG)
+    
+    # =============================================================================
+    # 3. mux connector side -> passives
+    # =============================================================================
+    def south_pair(net_w, net_e, pin_w, pin_e, turn_y, block_w, block_e, yfan):
+        """Pair leaving two mux pins southwards, jogging at 45deg to a part pair."""
+        cx0 = (pin_w[0] + pin_e[0]) / 2
+        cx1 = (block_w[0] + block_e[0]) / 2
+        ys = max(pin_w[1], pin_e[1]) + 0.25 + 0.21
+        yc = ys + (pin_e[0] - pin_w[0]) / 2 - H     # traces reach coupled pitch here
+        centre = [(cx0, yc), (cx0, turn_y), (cx1, turn_y + abs(cx1 - cx0)), (cx1, yfan + 0.5)]
+        right, left = pair(centre)                  # heading south: right = west
+        r, l = fan_to_pads(right, left, block_w, block_e, yfan)
+        track(net_w, F, [pin_w, (pin_w[0], ys)] + r)
+        track(net_e, F, [pin_e, (pin_e[0], ys)] + l)
+    
+    
+    check('IC7', '16', 'TX1mN'); check('C48', '1', 'TX1mN'); check('C50', '1', 'TX1mP')
+    south_pair(N_['TX1mN'], N_['TX1mP'], pad('IC7', '16'), pad('IC7', '17'), YIC + 1.9,
+               pad('C48', '1'), pad('C50', '1'), YL - 1.4)
+    check('IC7', '18', 'RX2mN'); check('R109', '1', 'RX2mN')
+    south_pair(N_['RX2mN'], N_['RX2mP'], pad('IC7', '18'), pad('IC7', '19'), YIC + 2.8,
+               pad('R109', '1'), pad('R110', '1'), YL - 1.4)
+    check('IC7', '20', 'TX2mN'); check('C53', '1', 'TX2mN'); check('C54', '1', 'TX2mP')
+    south_pair(N_['TX2mN'], N_['TX2mP'], pad('IC7', '20'), pad('IC7', '21'), YIC + 1.9,
+               pad('C53', '1'), pad('C54', '1'), YU - 1.35)
+    
+    # RX1 leaves the west side of the mux, then turns south.  The pair is aimed at
+    # the N link so that the inner (P) trace makes up most of what it saves in the turn.
+    check('IC7', '14', 'RX1mN'); check('IC7', '15', 'RX1mP'); check('R104', '1', 'RX1mN')
+    p14, p15 = pad('IC7', '14'), pad('IC7', '15')
+    bw, be = pad('R104', '1'), pad('R106', '1')
+    xs = p14[0] - 0.25 - 0.06
+    xc = xs - ((p15[1] - p14[1]) / 2 - H)
+    cy = (p14[1] + p15[1]) / 2
+    bx = bw[0] + H
+    xt = xc - 0.33
+    centre = [(xc, cy), (xt, cy), (bx, cy + (xt - bx)), (bx, YU - 0.8)]
+    right, left = pair(centre)             # heading west: right = north = N
+    r, l = fan_to_pads(right, left, bw, be, YU - 1.5)
+    track(N_['RX1mN'], F, [p14, (xs, p14[1])] + r)
+    track(N_['RX1mP'], F, [p15, (xs, p15[1])] + l)
+    
+    # =============================================================================
+    # 4. SoM-side 0R links -> mux
+    # =============================================================================
+    check('R108', '2', 'RX6cN'); check('IC7', '10', 'RX6cN')
+    check('R107', '2', 'RX6cP'); check('IC7', '9', 'RX6cP')
+    check('R105', '2', 'TX6cN'); check('IC7', '7', 'TX6cN')
+    check('R103', '2', 'TX6cP'); check('IC7', '6', 'TX6cP')
+    drop(N_['RX6cN'], pad('R108', '2'), p10, YR2 - 0.9)
+    drop(N_['RX6cP'], pad('R107', '2'), p9, YR2 - 0.9)
+    YD = PIN_N - 0.25 - 0.42
+    drop(N_['TX6cN'], pad('R105', '2'), p7, YD)
+    drop(N_['TX6cP'], pad('R103', '2'), p6, YD)
+    
+    # =============================================================================
+    # 5. J15 -> 0R links
+    # =============================================================================
+    check('J15', '163', 'RX6sP'); check('J15', '161', 'RX6sN')
+    qP, qN = pad('J15', '163'), pad('J15', '161')      # outer row: P west, N east
+    assert qP[0] < qN[0]
+    ybot = qP[1] + 0.875                                # south end of the outer pads
+    check('J15', '168', 'TX6sP'); check('J15', '166', 'TX6sN')
+    pP, pN = pad('J15', '168'), pad('J15', '166')      # inner row: P west, N east
+    assert pP[0] < pN[0]
+    ytop = pP[1] - 0.875                                # north end of the inner pads
+    
+    # --- RX6: outer row.  An in-line via pair right below the pads swaps the pair
+    # order symmetrically (the mux needs N on the west), then B.Cu over the In6
+    # ground plane down to the links.
+    cxq = (qP[0] + qN[0]) / 2
+    V1 = (cxq, ybot + 1.55)                             # N via (north)
+    V2 = (cxq, ybot + 2.30)                             # P via (south)
+    SW = VIA_CLR                                        # swing around the other via
+    track(N_['RX6sN'], F, [qN, (qN[0], V1[1] - (qN[0] - V1[0])), V1])
+    track(N_['RX6sP'], F, [qP, (qP[0], V1[1] - 0.65), (V1[0] - SW, V1[1] - 0.65 + (qP[0] - (V1[0] - SW))),
+                           (V1[0] - SW, V2[1] - SW), V2])
+    via(N_['RX6sN'], *V1)
+    via(N_['RX6sP'], *V2)
+    rw, re_ = pad('R108', '1'), pad('R107', '1')
+    cxr = (rw[0] + re_[0]) / 2
+    XB = 116.44                                         # between two inner-row ground vias
+    YV = YR1 - 1.8                                      # via pair in front of the links
+    VN, VP = (cxr - 0.375, YV), (cxr + 0.375, YV)
+    ya = V2[1] + 0.18                                   # N leaves its swing here
+    yc0 = ya + (XB - H - (V1[0] - SW))                  # ... and reaches the coupled pitch here
+    yf = YV - 0.45 - (0.375 - H)
+    YJ2 = yf - 0.15 - (cxr - XB)
+    centre = [(XB, yc0), (XB, YJ2), (cxr, YJ2 + (cxr - XB)), (cxr, YV - 0.2)]
+    right, left = pair(centre)        # heading south: right = west = N
+    nB = [V1, (V1[0] - SW, V1[1] + SW), (V1[0] - SW, ya)] + right
+    pB = [V2, (left[0][0], V2[1] + (left[0][0] - V2[0]))] + left[1:]
+    nB = nB[:-1] + [(nB[-1][0], yf), (VN[0], yf + (nB[-1][0] - VN[0])), VN]
+    pB = pB[:-1] + [(pB[-1][0], yf), (VP[0], yf + (VP[0] - pB[-1][0])), VP]
+    track(N_['RX6sN'], B, nB)
+    track(N_['RX6sP'], B, pB)
+    via(N_['RX6sN'], *VN)
+    via(N_['RX6sP'], *VP)
+    track(N_['RX6sN'], F, [VN, (VN[0], YV + 0.55), (rw[0], YV + 0.55 + (VN[0] - rw[0])), rw])
+    track(N_['RX6sP'], F, [VP, (VP[0], YV + 0.55), (re_[0], YV + 0.55 + (re_[0] - VP[0])), re_])
+    
+    # --- TX6: inner row.  Leaves the pads northwards (under the socket body), runs
+    # east between the two pad rows and comes out through the key gap.  That half
+    # turn gives the pair order the mux needs without any via.  The outer trace of
+    # the half turn (P) ends up longer, so N gets small tuning bumps after the gap.
+    k146, k144 = pad('J15', '146'), pad('J15', '144')
+    XG = (k146[0] + k144[0]) / 2                        # key gap centre
+    yl = ytop - 0.15
+    ycpl = yl - ((pN[0] - pP[0]) / 2 - H)
+    cxp = (pP[0] + pN[0]) / 2
+    YCH = ytop - 0.65                                   # east-west run between the rows
+    tw, te = pad('R105', '1'), pad('R103', '1')
+    cxt = te[0] - H                                     # aim the pair at the P link
+    YJ = 94.6
+    YF6 = YR2 - 1.5
+    centre = [(cxp, ycpl), (cxp, YCH + 0.3), (cxp + 0.3, YCH), (XG - 0.3, YCH), (XG, YCH + 0.3),
+              (XG, YJ), (cxt, YJ + (cxt - XG)), (cxt, YF6 + 0.5)]
+    right, left = pair(centre)        # heading north: right = east = N
+    rN, rP = fan_to_pads(right, left, tw, te, YF6)
+    rN = [pN, (pN[0], yl)] + rN
+    rP = [pP, (pP[0], yl)] + rP
+    track(N_['TX6sP'], F, rP)
+    need = (plen(rP) + L('TX6cP')) - (plen(rN) + L('TX6cN'))
+    NB = 2
+    amp = need / (NB * 2 * (math.sqrt(2) - 1))
+    assert 0.1 < amp < 0.6, amp
+    # bumps go west (outwards) on the straight run south of the key gap
+    i = next(k for k, (a, b) in enumerate(zip(rN, rN[1:]))
+             if abs(a[0] - b[0]) < 1e-6 and abs(a[0] - (XG - H)) < 1e-6 and b[1] > a[1] + 3)
+    x0, y = rN[i][0], ytop + 0.875 + 1.6
+    bump = []
+    for _ in range(NB):
+        bump += [(x0, y), (x0 - amp, y + amp), (x0 - amp, y + amp + 0.35), (x0, y + 2 * amp + 0.35)]
+        y += 2 * amp + 0.35 + 0.5
+    rN = rN[:i + 1] + bump + rN[i + 1:]
+    track(N_['TX6sN'], F, rN)
+    
+    # ground return vias beside the RX6 layer change (clear of the TX6 pair)
+    via('GND', VN[0] - 0.85, YV)
+    via('GND', cxt + H + W_DP / 2 + 0.125 + VIA_D / 2 + 0.15, YV)
+    
+    # --- USB1 D+/D-: outer row -> vias -> B.Cu -> J11
+    check('J15', '117', 'DP'); check('J15', '115', 'DN')
+    uP, uN = pad('J15', '117'), pad('J15', '115')      # P west, N east
+    assert uP[0] < uN[0]
+    cxu = (uP[0] + uN[0]) / 2
+    YU1 = ybot + 1.35
+    UVP, UVN = (cxu - 0.375, YU1), (cxu + 0.375, YU1)
+    track(N_['DP'], F, [uP, (uP[0], YU1 - 0.3 - 0.125), (UVP[0], YU1 - 0.3), UVP])
+    track(N_['DN'], F, [uN, (uN[0], YU1 - 0.3 - 0.125), (UVN[0], YU1 - 0.3), UVN])
+    via(N_['DP'], *UVP)
+    via(N_['DN'], *UVN)
+    a6, a7 = pad('J11', 'A6'), pad('J11', 'A7')
+    b6, b7 = pad('J11', 'B6'), pad('J11', 'B7')
+    check('J11', 'A6', 'DP'); check('J11', 'B6', 'DP'); check('J11', 'A7', 'DN'); check('J11', 'B7', 'DN')
+    cxa = (a6[0] + a7[0]) / 2
+    YVJ = 117.0
+    JVP, JVN = (cxa - 0.375, YVJ), (cxa + 0.375, YVJ)
+    YJ3 = 105.6
+    yc1 = YU1 + 0.4 + (0.375 - H)
+    yf3 = YVJ - 0.55 - (0.375 - H)
+    centre = [(cxu, yc1), (cxu, YJ3), (cxa, YJ3 + (cxu - cxa)), (cxa, yf3 + 0.3)]
+    right, left = pair(centre)        # heading south: right = west = P
+    dP = [UVP, (UVP[0], YU1 + 0.4)] + right[:-1] + [(right[-1][0], yf3), (JVP[0], yf3 + (right[-1][0] - JVP[0])), JVP]
+    dN = [UVN, (UVN[0], YU1 + 0.4)] + left[:-1] + [(left[-1][0], yf3), (JVN[0], yf3 + (JVN[0] - left[-1][0])), JVN]
+    track(N_['DP'], B, dP)
+    track(N_['DN'], B, dN)
+    via(N_['DP'], *JVP)
+    via(N_['DN'], *JVN)
+    # top side: vias into the A row, D- on to its second pin
+    track(N_['DP'], F, [JVP, (JVP[0], YVJ + 0.3), (a6[0], YVJ + 0.3 + (a6[0] - JVP[0])), a6])
+    track(N_['DN'], F, [JVN, (JVN[0], YVJ + 0.3), (a7[0], YVJ + 0.3 + (JVN[0] - a7[0])), a7])
+    track(N_['DN'], F, [a7, (a7[0], a7[1] + 0.6), b7])
+    # bottom side: D+ on to its second pin
+    track(N_['DP'], B, [JVP, (JVP[0], b6[1] - (b6[0] - JVP[0])), b6])
+    
+    # =============================================================================
+    # 6. ESD arrays -> lower through-hole row of J11 (RX1 left, TX2 right)
+    # =============================================================================
+    def th_row_pair(side, net_p, net_n, esd, pin_p, pin_n, th_p, th_n, slot, gnd_th, extra=0.0):
+        """ESD array -> via pair -> B.Cu -> lower through-hole row of J11.
+    
+        Written for the left side (RX1); side=-1 mirrors it about the J11 axis (TX2).
+        The pair passes between the shell stake and the outer ground pin, turns
+        under the pin row and comes up into the two pins from below.  N has to go
+        round the P pin; `extra` is the length added to P in a small loop on B.Cu
+        right after its via.  Returns (len_p, len_n).
+        """
+        def m(pts):
+            return pts if side > 0 else mirror(pts, AX)
+    
+        def mp(p):
+            return p if side > 0 else (2 * AX - p[0], p[1])
+    
+        pp, pn = mp(pad(esd, pin_p)), mp(pad(esd, pin_n))       # in left-side frame
+        tp, tn = mp(pad('J11', th_p)), mp(pad('J11', th_n))
+        a1x = mp(pad('J11', 'A1' if side > 0 else 'A12'))[0]
+        # vias: P via as close to the A1 pad as clearance allows, N via 0.7 mm west
+        vy = 117.9
+        vpx = a1x - 0.15 - 0.14 - VIA_D / 2
+        vnx = vpx - 0.70
+        lp = track(net_p, F, m([pp, (pp[0], 117.28), (vpx, 117.28 + (pp[0] - vpx)), (vpx, vy)]))
+        ln = track(net_n, F, m([pn, (pn[0], 117.28), (vnx, 117.28 + (pn[0] - vnx)), (vnx, vy)]))
+        via(net_p, *mp((vpx, vy)))
+        via(net_n, *mp((vnx, vy)))
+    
+        # B.Cu: gap between the stake slot's top arc and the outer ground pin
+        sl = mp(slot)
+        arc = (sl[0], sl[1] - 0.3)            # centre of the slot pad's top arc (r = 0.5)
+        g = mp(pad('J11', gnd_th))            # r = 0.325
+        dx, dy = g[0] - arc[0], g[1] - arc[1]
+        dist = math.hypot(dx, dy)
+        nx, ny = dx / dist, dy / dist
+        mid_t = (0.5 + dist - 0.325) / 2
+        M = (arc[0] + nx * mid_t, arc[1] + ny * mid_t)
+        ux, uy = -ny, nx                      # direction through the gap (southwards)
+        if uy < 0:
+            ux, uy = -ux, -uy
+        cx = (vpx + vnx) / 2
+        HT, CH = 0.75, 0.15                   # loop height / chamfer
+        y0 = vy + HT + 0.30                   # the two traces are coupled from here
+        t1 = (M[0] - cx) / ux
+        y1 = M[1] - t1 * uy
+        assert y1 > y0 + 0.05, (y0, y1)
+        yn = tp[1] + 0.325 + GAP + W_DP / 2 + 0.085   # N passes below the P pin
+        ye = yn - H
+        t2 = (ye - M[1]) / uy
+        E = (M[0] + t2 * ux, ye)
+        centre = [(cx, y0), (cx, y1), E, (E[0] + 1.0, ye)]
+        right, left = pair(centre)            # heading south: right = west = N
+        xpc, xnc = left[0][0], right[0][0]    # coupled x of P and N
+        # N: straight down from its via into the coupled position
+        dn = xnc - vnx
+        n_head = [(vnx, vy), (vnx, y0 - dn), (xnc, y0)]
+        # P: plain version first, to see how much the loop has to add
+        dp = vpx - xpc
+        p_plain = [(vpx, vy), (vpx, y0 - dp), (xpc, y0)]
+        xp = tp[0] + tp[1] - (ye - H)
+        p_tail = left[1:-1] + [(xp, ye - H), tp]
+        xn = tn[0] + tn[1] - (ye + H)
+        n_tail = right[1:-1] + [(xn, ye + H), tn]
+        if extra <= 0:
+            p_head = p_plain
+        else:
+            def loop(lx):
+                xe = vpx + lx                 # east end of the loop
+                return [(vpx, vy), (xe - CH, vy), (xe, vy + CH), (xe, vy + HT - CH), (xe - CH, vy + HT),
+                        (xpc + 0.30, vy + HT), (xpc, y0)]
+            base = plen(loop(0.6)) - plen(p_plain)
+            lx = 0.6 + (extra - base) / 2
+            assert 0.45 < lx < 2.2, lx
+            p_head = loop(lx)
+        lp += track(net_p, B, m(p_head + p_tail))
+        ln += track(net_n, B, m(n_head + n_tail))
+        return lp, ln
+    
+    
+    check('D6', '1', 'RX1cN'); check('D6', '2', 'RX1cP')
+    check('J11', 'B11', 'RX1cP'); check('J11', 'B10', 'RX1cN')
+    slotL = min((p for p in board.FindFootprintByReference('J11').Pads()
+                 if p.GetNumber() == 'SH' and ToMM(p.GetSizeY()) > 1.0),
+                key=lambda p: (p.GetPosition().x, p.GetPosition().y))
+    slotL = (ToMM(slotL.GetPosition().x), ToMM(slotL.GetPosition().y))
+    slotR = (2 * AX - slotL[0], slotL[1])
+    argsL = (+1, N_['RX1cP'], N_['RX1cN'], 'D6', '2', '1', 'B11', 'B10', slotL, 'B12')
+    check('D7', '9', 'TX2cP'); check('D7', '10', 'TX2cN')
+    check('J11', 'B2', 'TX2cP'); check('J11', 'B3', 'TX2cN')
+    argsR = (-1, N_['TX2cP'], N_['TX2cN'], 'D7', '9', '10', 'B2', 'B3', slotR, 'B1')
+    
+    DRY = True
+    lp0, ln0 = th_row_pair(*argsL)
+    rp0, rn0 = th_row_pair(*argsR)
+    DRY = False
+    # RX1: leg P = mux P + conn P ; leg N = mux N + conn N
+    needL = (L('RX1mN') + L('RX1cN') + ln0) - (L('RX1mP') + L('RX1cP') + lp0)
+    # TX2 (polarity swapped in the caps): leg A = mux N + conn P ; leg B = mux P + conn N
+    needR = (L('TX2mP') + L('TX2cN') + rn0) - (L('TX2mN') + L('TX2cP') + rp0)
+    th_row_pair(*argsL, extra=needL)
+    th_row_pair(*argsR, extra=needR)
+    
+    # =============================================================================
+    # 7. ground
+    # =============================================================================
+    # mux: ground pins into the exposed pad, two vias in the exposed pad
+    ep = pad('IC7', '31')
+    track('GND', F, [pad('IC7', '13'), (ep[0] - 1.2, ep[1])], W_GND)
+    track('GND', F, [pad('IC7', '28'), (ep[0] + 1.2, ep[1])], W_GND)
+    via('GND', ep[0] - 0.9, ep[1])
+    via('GND', ep[0] + 0.9, ep[1])
+    
+    # J15: one via per ground pad, on the open end of the pad
+    j15 = board.FindFootprintByReference('J15')
+    gnd_outer, gnd_inner, tabs = [], [], []
+    for p in j15.Pads():
+        if p.GetNetname() != 'GND':
+            continue
+        c = (ToMM(p.GetPosition().x), ToMM(p.GetPosition().y))
+        if p.GetNumber() in ('261', '262'):
+            tabs.append(c)
+        elif abs(c[1] - qP[1]) < 0.01:
+            gnd_outer.append(c)
+        else:
+            gnd_inner.append(c)
+    gnd_outer.sort(); gnd_inner.sort()
+    
+    
+    def gnd_row(pads_, yv):
+        runs, cur = [], [pads_[0]]
+        for c in pads_[1:]:
+            if c[0] - cur[-1][0] < 0.6:
+                cur.append(c)
+            else:
+                runs.append(cur); cur = [c]
+        runs.append(cur)
+        for run in runs:
+            for i, c in enumerate(run):
+                track('GND', F, [c, (c[0], yv)], W_GND)
+                if len(run) == 1 or i % 2 == 0:
+                    via('GND', c[0], yv)
+            if len(run) > 1:
+                track('GND', F, [(run[0][0], yv), (run[-1][0], yv)], W_GND)
+    
+    
+    gnd_row(gnd_outer, ybot + 0.45)
+    gnd_row(gnd_inner, pP[1] + 0.875 + 0.45)
+    for c in tabs:
+        for dy in (-2.3, 2.3):
+            track('GND', F, [c, (c[0], c[1] + dy)], 0.3)
+            via('GND', c[0], c[1] + dy)
+    
+    # J11: the two shield pins inside the pin field only get one thermal spoke from
+    # the ground planes; tie each to the neighbouring ground pin on both planes.
+    for sh_x, gnd in ((pad('J11', 'B12')[0] + 0.8, 'B12'), (pad('J11', 'B1')[0] - 0.8, 'B1')):
+        g = pad('J11', gnd)
+        sh = min((p for p in board.FindFootprintByReference('J11').Pads() if p.GetNumber() == 'SH'),
+                 key=lambda p: math.hypot(ToMM(p.GetPosition().x) - sh_x, ToMM(p.GetPosition().y) - g[1]))
+        s = (ToMM(sh.GetPosition().x), ToMM(sh.GetPosition().y))
+        assert abs(s[0] - sh_x) < 0.01 and abs(s[1] - g[1]) < 0.01, s
+        for layer in (pcbnew.In4_Cu, pcbnew.In6_Cu):
+            track('GND', layer, [s, g], 0.25)
+    
+    # =============================================================================
+    # 8. fill zones, save
+    # =============================================================================
+    filler = pcbnew.ZONE_FILLER(board)
+    filler.Fill(board.Zones())
+    pcbnew.SaveBoard(DST, board)
+    
+    print('saved', DST)
+    print('tuning: TX6 N bumps amp %.3f x%d, RX1 P loop +%.3f, TX2 P loop +%.3f' % (amp, NB, needL, needR))
+    print('leg lengths (mm):')
+    for name, la, lb in (
+            ('TX6  J15->IC7', L('TX6sP') + L('TX6cP'), L('TX6sN') + L('TX6cN')),
+            ('RX6  J15->IC7', L('RX6sP') + L('RX6cP'), L('RX6sN') + L('RX6cN')),
+            ('TX1  IC7->J11', L('TX1mN') + L('TX1cP'), L('TX1mP') + L('TX1cN')),
+            ('RX1  IC7->J11', L('RX1mP') + L('RX1cP'), L('RX1mN') + L('RX1cN')),
+            ('TX2  IC7->J11', L('TX2mN') + L('TX2cP'), L('TX2mP') + L('TX2cN')),
+            ('RX2  IC7->J11', L('RX2mP') + L('RX2cP'), L('RX2mN') + L('RX2cN')),
+            ('USB1 J15->J11', L('DP'), L('DN'))):
+        print(f'  {name}:  {la:7.3f}  {lb:7.3f}   diff {la - lb:+.3f}')
+   -- result
+    The file /home/workdir/scripts/build.py has been updated successfully. (file state is current in your context — no need to Read it back)
+
+== STEP 28: Bash  Rebuild with revised layout and run DRC
+    python3 scripts/build.py work/try2.kicad_pcb 2>&1 | tail -14 && scripts/drc.sh work/try2.kicad_pcb 2>&1 | grep -v "silk_\|Reference field\|Segment of\|Pad .* of .* on F.Cu @" | head -60
+   -- result
+    saved work/try2.kicad_pcb
+    tuning: TX6 N bumps amp 0.379 x2, RX1 P loop +1.547, TX2 P loop +1.328
+    leg lengths (mm):
+      TX6  J15->IC7:   30.510   30.510   diff -0.000
+      RX6  J15->IC7:   30.952   31.021   diff -0.069
+      TX1  IC7->J11:   10.600   10.626   diff -0.026
+      RX1  IC7->J11:   16.897   16.897   diff -0.000
+      TX2  IC7->J11:   15.118   15.118   diff -0.000
+      RX2  IC7->J11:   10.178   10.178   diff +0.000
+      USB1 J15->J11:   47.684   46.239   diff +1.445
+    unconnected: 0
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.0868 mm)
+          Track [/USB/USBSS_TX2_N] on F.Cu, length 0.0540 mm @ (125.828,110.504)
+          Track [/USB/USBSS_TX2_P] on F.Cu, length 2.4742 mm @ (124.341,108.646)
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.0868 mm)
+          Track [/USB/USBSS_TX2_N] on F.Cu, length 0.5565 mm @ (125.828,110.450)
+          Track [/USB/USBSS_TX2_P] on F.Cu, length 2.4742 mm @ (124.341,108.646)
+    [error] footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD')
+          Footprint J11 @ (122.460,124.030)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In6_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In6_GND.Cu, priority 100 @ (175.194,129.396)
+          PTH pad SH [GND] of J11 @ (120.459,119.643)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In4_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In4_GND.Cu, priority 0 @ (175.174,129.396)
+          PTH pad SH [GND] of J11 @ (120.459,119.643)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In6_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In6_GND.Cu, priority 100 @ (175.194,129.396)
+          PTH pad SH [GND] of J11 @ (124.459,119.643)
+    [error] starved_thermal: Thermal relief connection to zone incomplete (layer In4_GND.Cu; zone min spoke count 2; actual 1)
+          Zone [GND] on In4_GND.Cu, priority 0 @ (175.174,129.396)
+          PTH pad SH [GND] of J11 @ (124.459,119.643)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1 @ (175.174,129.396)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0 @ (138.414,79.511)
+          Segment on Edge.Cuts @ (74.958,74.906)
+
+== STEP 29: Bash  Apply fixes, rebuild and re-run DRC
+    python3 - <<'EOF'
+    import re
+    p = '/home/workdir/scripts/build.py'
+    s = open(p).read()
+    s = s.replace("pad('C53', '1'), pad('C54', '1'), YU - 1.35)", "pad('C53', '1'), pad('C54', '1'), YU - 1.2)")
+    old = s[s.index("# J11: the two shield pins inside the pin field"):s.index("# =============================================================================\n# 8. fill zones")]
+    new = '''# J11: the two shield pins inside the pin field only get one thermal spoke from
+    # the ground planes (north).  Add a second, diagonal spoke on both planes, on
+    # the side of the unconnected neighbour pin.
+    j11 = board.FindFootprintByReference('J11')
+    for gnd, sx in (('B12', +1), ('B1', -1)):
+        g = pad('J11', gnd)
+        sh = min((p for p in j11.Pads() if p.GetNumber() == 'SH'),
+                 key=lambda p: math.hypot(ToMM(p.GetPosition().x) - (g[0] + sx * 0.8), ToMM(p.GetPosition().y) - g[1]))
+        s = (ToMM(sh.GetPosition().x), ToMM(sh.GetPosition().y))
+        assert abs(s[0] - (g[0] + sx * 0.8)) < 0.01 and abs(s[1] - g[1]) < 0.01, s
+        for layer in (pcbnew.In4_Cu, pcbnew.In6_Cu):
+            track('GND', layer, [s, (s[0] + sx * 0.5, s[1] - 0.5)], 0.254)
+    
+    '''
+    s = s.replace(old, new)
+    open(p, 'w').write(s)
+    EOF
+    python3 scripts/build.py work/try3.kicad_pcb 2>&1 | tail -11 && scripts/drc.sh work/try3.kicad_pcb 2>&1 | grep -v "silk_\|Reference field\|Segment of\|Pad .* of .* on F.Cu @" | head -40
+   -- result
+    saved work/try3.kicad_pcb
+    tuning: TX6 N bumps amp 0.379 x2, RX1 P loop +1.547, TX2 P loop +1.436
+    leg lengths (mm):
+      TX6  J15->IC7:   30.510   30.510   diff -0.000
+      RX6  J15->IC7:   30.952   31.021   diff -0.069
+      TX1  IC7->J11:   10.600   10.626   diff -0.026
+      RX1  IC7->J11:   16.897   16.897   diff -0.000
+      TX2  IC7->J11:   15.118   15.118   diff -0.000
+      RX2  IC7->J11:   10.178   10.178   diff +0.000
+      USB1 J15->J11:   47.684   46.239   diff +1.445
+    unconnected: 0
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.1130 mm)
+          PTH pad B9 [<no net>] of J11 @ (121.258,119.643)
+          Track [GND] on In4_GND.Cu, length 0.7071 mm @ (120.459,119.643)
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.1130 mm)
+          PTH pad B9 [<no net>] of J11 @ (121.258,119.643)
+          Track [GND] on In6_GND.Cu, length 0.7071 mm @ (120.459,119.643)
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.1137 mm)
+          PTH pad B4 [<no net>] of J11 @ (123.659,119.643)
+          Track [GND] on In6_GND.Cu, length 0.7071 mm @ (124.459,119.643)
+    [error] clearance: Clearance violation ( clearance 0.1250 mm; actual 0.1137 mm)
+          PTH pad B4 [<no net>] of J11 @ (123.659,119.643)
+          Track [GND] on In4_GND.Cu, length 0.7071 mm @ (124.459,119.643)
+    [error] footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD')
+          Footprint J11 @ (122.460,124.030)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1 @ (175.174,129.396)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0 @ (138.414,79.511)
+          Segment on Edge.Cuts @ (74.958,74.906)
+
+== MODEL SAYS
+    Thermal-spoke errors on J11 are gone (the added plane spokes count); they just sit 12 µm too close to an unused pin, so I'm re-angling them. Then a visual check.
+
+== STEP 30: Bash  Re-angle plane spokes, rebuild, DRC
+    sed -i "s/track('GND', layer, \[s, (s\[0\] + sx \* 0.5, s\[1\] - 0.5)\], 0.254)/track('GND', layer, [s, (s[0] + sx * 0.35, s[1] - 0.65)], 0.254)/" scripts/build.py && grep -n "sx \* 0.35" scripts/build.py && python3 scripts/build.py work/try4.kicad_pcb 2>&1 | head -2 && scripts/drc.sh work/try4.kicad_pcb 2>&1 | grep -v "Pad .* of .* on F.Cu @" | head -60
+   -- result
+    612:        track('GND', layer, [s, (s[0] + sx * 0.35, s[1] - 0.65)], 0.254)
+    saved work/try4.kicad_pcb
+    tuning: TX6 N bumps amp 0.379 x2, RX1 P loop +1.547, TX2 P loop +1.436
+    violations: {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('silk_edge_clearance', 'warning'): 1, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 17, ('silk_overlap', 'warning'): 1, ('silk_over_copper', 'warning'): 11}
+    unconnected: 0
+    [error] footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD')
+          Footprint J11 @ (122.460,124.030)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1 @ (175.174,129.396)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0 @ (138.414,79.511)
+    [warning] silk_edge_clearance: Silkscreen clipped by board edge
+          Segment on Edge.Cuts @ (74.958,74.906)
+          Reference field of J15 @ (90.533,75.758)
+    [warning] silk_overlap: Silkscreen clearance
+          Segment of D7 on F.Silkscreen @ (123.811,116.898)
+          Reference field of R110 @ (123.086,116.070)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of C48 @ (120.267,111.020)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of C48 @ (120.267,111.020)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of R109 @ (123.045,112.520)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of R110 @ (123.086,116.070)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of R110 @ (123.086,116.070)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of R110 @ (123.086,116.070)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of R110 @ (123.086,116.070)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of D6 @ (120.197,117.920)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of D6 @ (120.197,117.920)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of D6 @ (120.197,117.920)
+    [warning] silk_over_copper: Silkscreen clipped by solder mask
+          Reference field of IC7 @ (121.638,105.141)
+    [This command modified 1 file you've previously read: scripts/build.py. Call Read before editing.]
+
+== STEP 31: Bash  Render rebuilt board and crop two regions
+    scripts/render.sh work/try4.kicad_pcb work/r4 >/dev/null && python3 scripts/crop.py work/r4/all.svg work/r4/usb_mid.png 115 97 131 122 70 && python3 scripts/crop.py work/r4/all.svg work/r4/usb_top.png 111 75 133 97 60
+   -- result
+    work/r4/usb_mid.png (7014, 3850) (2802, 1546, 3922, 3297) [0.0, 0.0, 100.203, 54.991]
+    work/r4/usb_top.png (6012, 3300) (2162, 5, 3482, 1325) [0.0, 0.0, 100.203, 54.991]
+
+== STEP 32: Read  /home/workdir/work/r4/usb_mid.png
+    {
+      "file_path": "/home/workdir/work/r4/usb_mid.png"
+    }
+   -- result
+    [image]
+
+== STEP 33: Read  /home/workdir/work/r4/usb_top.png
+    {
+      "file_path": "/home/workdir/work/r4/usb_top.png"
+    }
+   -- result
+    [image]
+
+== STEP 34: Bash  Crop J11 area on front and back copper
+    python3 scripts/crop.py work/r4/try4-B_Cu.svg work/r4/j11_b.png 117 115.5 128 122.5 110 && python3 scripts/crop.py work/r4/try4-F_Cu.svg work/r4/j11_f.png 117 115.5 128 122.5 110
+   -- result
+    work/r4/j11_b.png (11022, 6049) (4624, 4465, 5834, 5235) [0.0, 0.0, 100.203, 54.991]
+    work/r4/j11_f.png (11022, 6049) (4624, 4465, 5834, 5235) [0.0, 0.0, 100.203, 54.991]
+
+== MODEL SAYS
+    DRC is down to the one pre-existing J11 footprint-attribute error plus silkscreen warnings. Checking the tight area around the USB‑C pins up close before tidying the silkscreen.
+
+== STEP 35: Read  /home/workdir/work/r4/j11_b.png
+    {
+      "file_path": "/home/workdir/work/r4/j11_b.png"
+    }
+   -- result
+    [image]
+
+== STEP 36: Read  /home/workdir/work/r4/j11_f.png
+    {
+      "file_path": "/home/workdir/work/r4/j11_f.png"
+    }
+   -- result
+    [image]
+
+== STEP 37: Bash  List reference text and silkscreen geometry
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('/home/workdir/work/try4.kicad_pcb')
+    for fp in b.GetFootprints():
+        r = fp.Reference()
+        bb = r.GetBoundingBox()
+        print(fp.GetReference(), "ref pos", round(pcbnew.ToMM(r.GetPosition().x),3), round(pcbnew.ToMM(r.GetPosition().y),3), "ang", r.GetTextAngleDegrees(), "size", pcbnew.ToMM(r.GetTextSize().x), pcbnew.ToMM(r.GetTextSize().y), "th", pcbnew.ToMM(r.GetTextThickness()), "just", r.GetHorizJustify(), r.GetVertJustify(), "bbox", [round(pcbnew.ToMM(v),2) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom())], "upright", r.IsKeepUpright(), "layer", b.GetLayerName(r.GetLayer()), "vis", r.IsVisible())
+    fp = b.FindFootprintByReference('J11')
+    for g in fp.GraphicalItems():
+        if b.GetLayerName(g.GetLayer()) == 'F.Silkscreen':
+            bb = g.GetBoundingBox(); print(' J11 silk', [round(pcbnew.ToMM(v),2) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom())])
+    for ref in ('D6','D7','IC7','C48','R103'):
+        fp = b.FindFootprintByReference(ref)
+        for g in fp.GraphicalItems():
+            if b.GetLayerName(g.GetLayer()) == 'F.Silkscreen':
+                bb = g.GetBoundingBox(); print(' ', ref, 'silk', g.GetClass(), [round(pcbnew.ToMM(v),2) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom())])
+    EOF
+   -- result
+    C48 ref pos 120.267 111.02 ang 90.0 size 0.7 0.7 th 0.15 just 1 1 bbox [119.12, 111.02, 120.46, 113.36] upright True layer F.Silkscreen vis True
+    C50 ref pos 121.317 111.02 ang 90.0 size 0.7 0.7 th 0.15 just 1 1 bbox [120.17, 111.02, 121.51, 113.36] upright True layer F.Silkscreen vis True
+    C53 ref pos 125.769 108.87 ang 90.0 size 0.7 0.7 th 0.15 just 1 1 bbox [124.62, 108.87, 125.96, 111.21] upright True layer F.Silkscreen vis True
+    C54 ref pos 126.819 108.87 ang 90.0 size 0.7 0.7 th 0.15 just 1 1 bbox [125.67, 108.87, 127.01, 111.21] upright True layer F.Silkscreen vis True
+    D7 ref pos 127.089 117.975 ang 0.0 size 0.7 0.7 th 0.15 just 1 1 bbox [125.41, 116.83, 127.09, 118.17] upright True layer F.Silkscreen vis True
+    IC7 ref pos 121.638 105.141 ang 0.0 size 0.7 0.7 th 0.15 just -1 1 bbox [121.64, 103.99, 123.65, 105.34] upright True layer F.Silkscreen vis True
+    J11 ref pos 125.522 118.875 ang 0.0 size 0.7 0.7 th 0.15 just -1 1 bbox [125.52, 117.72, 127.7, 119.07] upright True layer F.Silkscreen vis True
+    R104 ref pos 118.864 110.91 ang 270.0 size 0.7 0.7 th 0.15 just -1 1 bbox [117.71, 107.9, 119.06, 110.91] upright True layer F.Silkscreen vis True
+    R106 ref pos 119.841 110.92 ang 270.0 size 0.7 0.7 th 0.15 just -1 1 bbox [118.69, 107.91, 120.04, 110.92] upright True layer F.Silkscreen vis True
+    R107 ref pos 123.559 101.142 ang 270.0 size 0.7 0.7 th 0.15 just -1 1 bbox [122.41, 98.13, 123.75, 101.14] upright True layer F.Silkscreen vis True
+    R108 ref pos 122.509 101.142 ang 270.0 size 0.7 0.7 th 0.15 just -1 1 bbox [121.36, 98.13, 122.7, 101.14] upright True layer F.Silkscreen vis True
+    R109 ref pos 123.045 112.52 ang 180.0 size 0.7 0.7 th 0.15 just -1 1 bbox [123.05, 111.37, 126.06, 112.72] upright True layer F.Silkscreen vis True
+    R110 ref pos 123.086 116.07 ang 0.0 size 0.7 0.7 th 0.15 just -1 1 bbox [123.09, 114.92, 126.1, 116.27] upright True layer F.Silkscreen vis True
+    D6 ref pos 120.197 117.92 ang 180.0 size 0.7 0.7 th 0.15 just -1 1 bbox [120.2, 116.77, 121.87, 118.12] upright True layer F.Silkscreen vis True
+    R103 ref pos 147.929 100.105 ang 270.0 size 0.7 0.7 th 0.15 just -1 1 bbox [146.78, 97.09, 148.12, 100.11] upright True layer F.Silkscreen vis True
+    R105 ref pos 146.93 100.098 ang 270.0 size 0.7 0.7 th 0.15 just -1 1 bbox [145.78, 97.09, 147.13, 100.1] upright True layer F.Silkscreen vis True
+    J15 ref pos 90.533 75.758 ang 0.0 size 0.7 0.7 th 0.15 just -1 1 bbox [90.53, 74.61, 92.71, 75.95] upright True layer F.Silkscreen vis True
+     J11 silk [117.98, 119.05, 118.13, 119.9]
+     J11 silk [117.98, 119.05, 119.53, 119.2]
+     J11 silk [117.98, 121.75, 118.13, 124.7]
+     J11 silk [117.98, 126.35, 118.13, 127.3]
+     J11 silk [125.38, 119.05, 126.94, 119.2]
+     J11 silk [126.78, 119.05, 126.94, 119.9]
+     J11 silk [126.78, 121.75, 126.94, 124.7]
+     J11 silk [126.78, 126.35, 126.94, 127.3]
+     J11 silk [119.03, 118.31, 119.28, 118.56]
+      D6 silk PCB_SHAPE [118.23, 115.83, 118.38, 116.97]
+      D6 silk PCB_SHAPE [121.03, 115.83, 121.18, 116.97]
+      D6 silk PCB_SHAPE [118.31, 116.95, 118.56, 117.2]
+      D7 silk PCB_SHAPE [123.74, 115.83, 123.89, 116.97]
+      D7 silk PCB_SHAPE [126.53, 115.83, 126.69, 116.97]
+      D7 silk PCB_SHAPE [126.35, 115.59, 126.6, 115.84]
+      IC7 silk PCB_SHAPE [121.89, 105.47, 122.03, 105.87]
+      IC7 silk PCB_SHAPE [121.89, 105.47, 122.28, 105.62]
+      IC7 silk PCB_SHAPE [121.89, 107.72, 122.03, 108.12]
+      IC7 silk PCB_SHAPE [121.89, 107.97, 122.28, 108.12]
+      IC7 silk PCB_SHAPE [126.14, 105.47, 126.53, 105.62]
+      IC7 silk PCB_SHAPE [126.39, 105.47, 126.53, 105.87]
+      IC7 silk PCB_SHAPE [126.14, 107.97, 126.53, 108.12]
+      IC7 silk PCB_SHAPE [126.39, 107.72, 126.53, 108.12]
+    ... (1 more lines; use --full)
+
+== MODEL SAYS
+    Routing is DRC-clean apart from the pre-existing J11 attribute error. Now placing the reference designators so they stay on the board and off the pads.
+
+== STEP 38: Bash  Add reference text placement, rebuild, DRC
+    python3 - <<'EOF'
+    p = '/home/workdir/scripts/build.py'
+    s = open(p).read()
+    marker = "# =============================================================================\n# 8. fill zones, save"
+    new = '''# =============================================================================
+    # 8. reference designators: on the board, clear of pads and of each other
+    # =============================================================================
+    def ref_text(ref, x, y, ang=0):
+        r = board.FindFootprintByReference(ref).Reference()
+        r.SetTextSize(VECTOR2I(FromMM(0.8), FromMM(0.8)))   # board minimum for silk text
+        r.SetTextThickness(FromMM(0.15))
+        r.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
+        r.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER)
+        r.SetTextAngleDegrees(ang)
+        r.SetPosition(P(x, y))
+    
+    
+    ref_text('J15', 95.0, 87.4)
+    ref_text('IC7', XIC + 4.4, YIC)
+    x108, x107 = pad('R108', '1')[0], pad('R107', '1')[0]
+    ref_text('R108', x108, YR1 - 3.0, 90)
+    ref_text('R107', x107, YR1 - 3.0, 90)
+    x103 = pad('R103', '1')[0]
+    ref_text('R105', x103 + 1.15, YR2 - 0.75, 90)
+    ref_text('R103', x103 + 2.2, YR2 - 0.75, 90)
+    xw = pad('R104', '1')[0] - 2.4
+    ref_text('R104', xw, YU - 0.5)
+    ref_text('R106', xw, YU + 0.5)
+    xe = pad('C54', '1')[0] + 2.05
+    ref_text('C53', xe, YU - 0.5)
+    ref_text('C54', xe, YU + 0.5)
+    ref_text('C48', pad('C48', '1')[0] - 1.95, YL - 0.4)
+    ref_text('C50', pad('C48', '1')[0] - 1.95, YL + 0.6)
+    ref_text('R109', pad('R110', '1')[0] + 2.35, YL - 0.4)
+    ref_text('R110', pad('R110', '1')[0] + 2.35, YL + 0.6)
+    ref_text('D6', 116.95, 116.4)
+    ref_text('D7', 2 * AX - 116.95, 116.4)
+    
+    '''
+    assert marker in s
+    s = s.replace(marker, new + marker.replace('# 8.', '# 9.'))
+    open(p, 'w').write(s)
+    EOF
+    python3 scripts/build.py work/try5.kicad_pcb 2>&1 | head -2 && scripts/drc.sh work/try5.kicad_pcb 2>&1 | head -40
+   -- result
+    saved work/try5.kicad_pcb
+    tuning: TX6 N bumps amp 0.379 x2, RX1 P loop +1.547, TX2 P loop +1.436
+    violations: {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1}
+    unconnected: 0
+    [error] footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD')
+          Footprint J11 @ (122.460,124.030)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1 @ (175.174,129.396)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0 @ (138.414,79.511)
+
+== STEP 39: Bash  Render with silkscreen and crop mux/connector region
+    scripts/render.sh work/try5.kicad_pcb work/r5 >/dev/null && python3 scripts/crop.py work/r5/all.svg work/r5/usb_mid.png 113 95.5 131.5 122 70
+   -- result
+    work/r5/usb_mid.png (7014, 3850) (2662, 1441, 3957, 3297) [0.0, 0.0, 100.203, 54.991]
+
+== STEP 40: Read  /home/workdir/work/r5/usb_mid.png
+    {
+      "file_path": "/home/workdir/work/r5/usb_mid.png"
+    }
+   -- result
+    [image]
+
+== STEP 41: Bash  Check project files written beside scratch boards and DRC options
+    ls -la work/*.kicad_pro work/*.kicad_prl 2>/dev/null | head; ls -la project/ orig/; python3 - <<'EOF'
+    import json
+    a = json.load(open('/home/workdir/orig/jetson-nano-baseboard.kicad_pro'))
+    import os
+    p = '/home/workdir/work/try5.kicad_pro'
+    if os.path.exists(p):
+        b = json.load(open(p))
+        def diff(x, y, path=''):
+            if isinstance(x, dict) and isinstance(y, dict):
+                for k in set(x) | set(y):
+                    if k not in x: print('only in try', path + '/' + k)
+                    elif k not in y: print('only in orig', path + '/' + k)
+                    else: diff(x[k], y[k], path + '/' + k)
+            elif x != y:
+                print('DIFF', path, str(x)[:80], '->', str(y)[:80])
+        diff(a, b)
+    EOF
+    kicad-cli pcb drc --help | head -40
+   -- result
+    -rw-r--r-- 1 kicad kicad  2291 Dec 10 08:31 work/try1.kicad_prl
+    -rw-r--r-- 1 kicad kicad 17844 Dec 10 08:31 work/try1.kicad_pro
+    -rw-r--r-- 1 kicad kicad  2291 Dec 10 08:41 work/try2.kicad_prl
+    -rw-r--r-- 1 kicad kicad 17844 Dec 10 08:41 work/try2.kicad_pro
+    -rw-r--r-- 1 kicad kicad  2291 Dec 10 08:43 work/try3.kicad_prl
+    -rw-r--r-- 1 kicad kicad 17844 Dec 10 08:43 work/try3.kicad_pro
+    -rw-r--r-- 1 kicad kicad  2291 Dec 10 08:44 work/try4.kicad_prl
+    -rw-r--r-- 1 kicad kicad 17844 Dec 10 08:44 work/try4.kicad_pro
+    -rw-r--r-- 1 kicad kicad  2291 Dec 10 08:47 work/try5.kicad_prl
+    -rw-r--r-- 1 kicad kicad 17844 Dec 10 08:47 work/try5.kicad_pro
+    orig/:
+    total 1612
+    drwxr-xr-x 4 kicad kicad     128 Dec 10 08:47 .
+    drwxr-xr-x 6 kicad kicad     192 Dec 10 08:26 ..
+    -rw-r--r-- 1 kicad kicad 1629124 Dec 10 08:26 jetson-nano-baseboard.kicad_pcb
+    -rw-r--r-- 1 kicad kicad   17865 Dec 10 08:26 jetson-nano-baseboard.kicad_pro
+    
+    project/:
+    total 5508
+    drwxr-xr-x 14 kicad kicad     448 Dec 10 08:24 .
+    drwxr-xr-x  6 kicad kicad     192 Dec 10 08:26 ..
+    -rw-r--r--  1 kicad kicad   11358 Dec 10 08:02 LICENSE
+    -rw-r--r--  1 kicad kicad  530736 Dec 10 08:02 csi.kicad_sch
+    -rw-r--r--  1 kicad kicad  622823 Dec 10 08:02 display.kicad_sch
+    -rw-r--r--  1 kicad kicad  221479 Dec 10 08:02 id-serial.kicad_sch
+    -rw-r--r--  1 kicad kicad  392113 Dec 10 08:02 interfaces.kicad_sch
+    -rw-r--r--  1 kicad kicad 1629124 Dec 10 08:02 jetson-nano-baseboard.kicad_pcb
+    -rw-r--r--  1 kicad kicad    2308 Dec 10 08:03 jetson-nano-baseboard.kicad_prl
+    -rw-r--r--  1 kicad kicad   17865 Dec 10 08:02 jetson-nano-baseboard.kicad_pro
+    -rw-r--r--  1 kicad kicad  194146 Dec 10 08:02 jetson-nano-baseboard.kicad_sch
+    -rw-r--r--  1 kicad kicad  563136 Dec 10 08:02 som.kicad_sch
+    -rw-r--r--  1 kicad kicad  751647 Dec 10 08:02 supply.kicad_sch
+    -rw-r--r--  1 kicad kicad  677195 Dec 10 08:02 usb-debug.kicad_sch
+    DIFF /net_settings/netclass_assignments None -> {}
+    DIFF /net_settings/net_colors None -> {}
+    DIFF /meta/filename jetson-nano-baseboard.kicad_pro -> try5.kicad_pro
+    Usage: pcb drc [--help] [--output OUTPUT_FILE] [--define-var KEY=VALUE]... [--format FORMAT] [--all-track-errors] [--schematic-parity] [--units UNITS] [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions] [--exit-code-violations] [--refill-zones] [--save-board] INPUT_FILE
+    
+    Runs the Design Rules Check (DRC) on the PCB and creates a report
+    
+    ... (19 more lines; use --full)
+
+== MODEL SAYS
+    Scratch boards carry the same rules as the real project, so the DRC results are valid. Tidying the last few labels, then writing the final board into `project/` and verifying it.
+
+== STEP 42: Bash  Restyle remaining labels, rebuild, DRC
+    python3 - <<'EOF'
+    p = '/home/workdir/scripts/build.py'
+    s = open(p).read()
+    old = s[s.index("x108, x107 = pad('R108', '1')[0], pad('R107', '1')[0]"):s.index("xw = pad('R104', '1')[0] - 2.4")]
+    new = '''# pairs of parts: two stacked labels beside the pair, upper label = west part
+    x108 = pad('R108', '1')[0] - 2.4
+    ref_text('R108', x108, YR1 - 0.5)
+    ref_text('R107', x108, YR1 + 0.5)
+    x103 = pad('R103', '1')[0] + 2.4
+    ref_text('R105', x103, YR2 - 0.6)
+    ref_text('R103', x103, YR2 + 0.4)
+    '''
+    s = s.replace(old, new)
+    open(p, 'w').write(s)
+    EOF
+    python3 scripts/build.py work/try6.kicad_pcb | head -3 && scripts/drc.sh work/try6.kicad_pcb | head -12
+   -- result
+    saved work/try6.kicad_pcb
+    tuning: TX6 N bumps amp 0.379 x2, RX1 P loop +1.547, TX2 P loop +1.436
+    leg lengths (mm):
+    violations: {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1}
+    unconnected: 0
+    [error] footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD')
+          Footprint J11 @ (122.460,124.030)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1 @ (175.174,129.396)
+    [warning] isolated_copper: Isolated copper fill
+          Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0 @ (138.414,79.511)
+
+== STEP 43: Bash  Split ground bus segments, rebuild, render plane and whole board
+    python3 - <<'EOF'
+    p = '/home/workdir/scripts/build.py'
+    s = open(p).read()
+    old = """        if len(run) > 1:
+                track('GND', F, [(run[0][0], yv), (run[-1][0], yv)], W_GND)
+    """
+    new = """        for a, b in zip(run, run[1:]):          # tie neighbouring ground pads together
+                track('GND', F, [(a[0], yv), (b[0], yv)], W_GND)
+    """
+    assert old in s
+    s = s.replace(old, new)
+    open(p, 'w').write(s)
+    EOF
+    python3 scripts/build.py work/try7.kicad_pcb | head -1 && scripts/drc.sh work/try7.kicad_pcb | head -3 && scripts/render.sh work/try7.kicad_pcb work/r7 >/dev/null && python3 scripts/crop.py work/r7/try7-In4_GND_Cu.svg work/r7/in4_j11.png 114 113 131 129.9 60 && python3 scripts/crop.py work/r7/all.svg work/r7/whole.png 74.9 74.9 175.2 129.95 18
+   -- result
+    saved work/try7.kicad_pcb
+    violations: {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1}
+    unconnected: 0
+    [error] footprint_type_mismatch: Footprint component type doesn't match footprint pads (expected 'Through hole'; actual 'SMD')
+    work/r7/in4_j11.png (6012, 3300) (2342, 2286, 3362, 3300) [0.0, 0.0, 100.203, 54.991]
+    work/r7/whole.png (1803, 990) (-1, 0, 1803, 990) [0.0, 0.0, 100.203, 54.991]
+
+== MODEL SAYS
+    Still clean after the last tweak. Looking at the ground plane around J11 and the whole-board view before writing the final file.
+
+== STEP 44: Read  /home/workdir/work/r7/in4_j11.png
+    {
+      "file_path": "/home/workdir/work/r7/in4_j11.png"
+    }
+   -- result
+    [image]
+
+== STEP 45: Read  /home/workdir/work/r7/whole.png
+    {
+      "file_path": "/home/workdir/work/r7/whole.png"
+    }
+   -- result
+    [image]
+
+== STEP 46: Bash  Write final board into project and compare project file
+    sed -i "s/ref_text('J15', 95.0, 87.4)/ref_text('J15', 95.0, 87.9)/" scripts/build.py && python3 scripts/build.py && cmp project/jetson-nano-baseboard.kicad_pro orig/jetson-nano-baseboard.kicad_pro; echo "pro cmp rc=$?"; ls -la project | grep -v kicad_sch
+   -- result
+    saved /home/workdir/project/jetson-nano-baseboard.kicad_pcb
+    tuning: TX6 N bumps amp 0.379 x2, RX1 P loop +1.547, TX2 P loop +1.436
+    leg lengths (mm):
+      TX6  J15->IC7:   30.510   30.510   diff -0.000
+      RX6  J15->IC7:   30.952   31.021   diff -0.069
+      TX1  IC7->J11:   10.600   10.626   diff -0.026
+      RX1  IC7->J11:   16.897   16.897   diff -0.000
+      TX2  IC7->J11:   15.118   15.118   diff -0.000
+      RX2  IC7->J11:   10.178   10.178   diff +0.000
+      USB1 J15->J11:   47.684   46.239   diff +1.445
+    project/jetson-nano-baseboard.kicad_pro orig/jetson-nano-baseboard.kicad_pro differ: byte 13260, line 540
+    pro cmp rc=1
+    total 5676
+    drwxr-xr-x 14 kicad kicad     448 Dec 10 08:50 .
+    drwxr-xr-x  6 kicad kicad     192 Dec 10 08:26 ..
+    -rw-r--r--  1 kicad kicad   11358 Dec 10 08:02 LICENSE
+    -rw-r--r--  1 kicad kicad 1799138 Dec 10 08:50 jetson-nano-baseboard.kicad_pcb
+    -rw-r--r--  1 kicad kicad    2308 Dec 10 08:03 jetson-nano-baseboard.kicad_prl
+    -rw-r--r--  1 kicad kicad   17861 Dec 10 08:50 jetson-nano-baseboard.kicad_pro
+    [This command modified 1 file you've previously read: scripts/build.py. Call Read before editing.]
+
+== MODEL SAYS
+    The save rewrote the project file with two cosmetic `null`→`{}` changes; restoring the original so the project settings stay byte-identical, then running the final verification.
+
+== STEP 47: Bash  Restore project file and run final DRC three ways
+    diff <(python3 -c "import json;print(json.dumps(json.load(open('orig/jetson-nano-baseboard.kicad_pro')),indent=1,sort_keys=True))") <(python3 -c "import json;print(json.dumps(json.load(open('project/jetson-nano-baseboard.kicad_pro')),indent=1,sort_keys=True))"); cp orig/jetson-nano-baseboard.kicad_pro project/jetson-nano-baseboard.kicad_pro && cmp project/jetson-nano-baseboard.kicad_pro orig/jetson-nano-baseboard.kicad_pro && echo "pro restored" && B=project/jetson-nano-baseboard.kicad_pcb && for opt in "" "--refill-zones" "--all-track-errors"; do kicad-cli pcb drc --severity-all --format json --units mm $opt -o work/drc/final.json $B >/dev/null 2>&1; python3 - "$opt" <<'EOF'
+    import json, sys
+    from collections import Counter
+    d = json.load(open('/home/workdir/work/drc/final.json'))
+    print(repr(sys.argv[1]), dict(Counter((v['type'], v['severity']) for v in d['violations'])), "unconnected:", len(d['unconnected_items']))
+    EOF
+    done; cmp project/jetson-nano-baseboard.kicad_pro orig/jetson-nano-baseboard.kicad_pro && echo "pro still identical after DRC"
+   -- result
+    540,541c540,541
+    <   "net_colors": null,
+    <   "netclass_assignments": null,
+    ---
+    >   "net_colors": {},
+    >   "netclass_assignments": {},
+    pro restored
+    '' {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1} unconnected: 0
+    '--refill-zones' {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1} unconnected: 0
+    '--all-track-errors' {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1} unconnected: 0
+    pro still identical after DRC
+
+== STEP 48: Bash  Independently verify final board against original
+    cat > scripts/verify.py <<'EOF'
+    """Independent check of the finished board against the pristine one."""
+    import pcbnew
+    from collections import Counter, defaultdict
+    from pcbnew import ToMM
+    O = pcbnew.LoadBoard('/home/workdir/orig/jetson-nano-baseboard.kicad_pcb')
+    N = pcbnew.LoadBoard('/home/workdir/project/jetson-nano-baseboard.kicad_pcb')
+    ok = True
+    def fail(*a):
+        global ok; ok = False; print('FAIL', *a)
+    
+    # --- footprints present, nets untouched
+    fo = {f.GetReference(): f for f in O.GetFootprints()}
+    fn = {f.GetReference(): f for f in N.GetFootprints()}
+    if set(fo) != set(fn): fail('footprint set', set(fo) ^ set(fn))
+    for r in fo:
+        po = sorted((p.GetNumber(), p.GetNetname()) for p in fo[r].Pads())
+        pn = sorted((p.GetNumber(), p.GetNetname()) for p in fn[r].Pads())
+        if po != pn: fail('pad nets changed', r)
+        if fo[r].GetLayer() != fn[r].GetLayer(): fail('side changed', r)
+        if fo[r].IsLocked() != fn[r].IsLocked(): fail('lock changed', r)
+        if fo[r].GetAttributes() != fn[r].GetAttributes(): fail('attributes changed', r)
+    
+    # --- J11 untouched
+    a, b = fo['J11'], fn['J11']
+    if a.GetPosition() != b.GetPosition() or a.GetOrientationDegrees() != b.GetOrientationDegrees(): fail('J11 moved')
+    pa = sorted((p.GetNumber(), p.GetPosition().x, p.GetPosition().y, p.GetSizeX(), p.GetSizeY(), p.GetDrillSizeX()) for p in a.Pads())
+    pb = sorted((p.GetNumber(), p.GetPosition().x, p.GetPosition().y, p.GetSizeX(), p.GetSizeY(), p.GetDrillSizeX()) for p in b.Pads())
+    if pa != pb: fail('J11 pads differ')
+    ra, rb = a.Reference(), b.Reference()
+    if ra.GetPosition() != rb.GetPosition() or ra.GetTextSize() != rb.GetTextSize(): fail('J11 ref text changed')
+    print('J11 at', ToMM(b.GetPosition().x), ToMM(b.GetPosition().y), 'rot', b.GetOrientationDegrees(), 'locked', b.IsLocked())
+    
+    # --- board outline, zones unchanged
+    eo = sorted((d.GetStart().x, d.GetStart().y, d.GetEnd().x, d.GetEnd().y) for d in O.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts)
+    en = sorted((d.GetStart().x, d.GetStart().y, d.GetEnd().x, d.GetEnd().y) for d in N.GetDrawings() if d.GetLayer() == pcbnew.Edge_Cuts)
+    if eo != en: fail('outline changed')
+    zo = sorted((z.GetNetname(), z.GetLayer(), z.Outline().TotalVertices(), z.GetAssignedPriority()) for z in O.Zones())
+    zn = sorted((z.GetNetname(), z.GetLayer(), z.Outline().TotalVertices(), z.GetAssignedPriority()) for z in N.Zones())
+    if zo != zn: fail('zones changed', zo, zn)
+    if not all(z.IsFilled() for z in N.Zones()): fail('zone not filled')
+    
+    # --- everything inside the board outline
+    outline = pcbnew.SHAPE_POLY_SET()
+    if not N.GetBoardPolygonOutlines(outline): fail('no outline polygon')
+    def inside(x, y):
+        return outline.Contains(pcbnew.VECTOR2I(x, y))
+    for r, f in fn.items():
+        pts = []
+        for layer in (pcbnew.F_CrtYd, pcbnew.B_CrtYd):
+            cy = f.GetCourtyard(layer)
+            for i in range(cy.OutlineCount()):
+                o = cy.Outline(i)
+                pts += [(o.CPoint(k).x, o.CPoint(k).y) for k in range(o.PointCount())]
+        for p in f.Pads():
+            bb = p.GetBoundingBox()
+            pts += [(bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetLeft(), bb.GetBottom()), (bb.GetRight(), bb.GetBottom())]
+        out = [(ToMM(x), ToMM(y)) for x, y in pts if not inside(x, y)]
+        if out and r != 'J11': fail(r, 'outside outline', out[:3])
+        if r == 'J11' and out: print('  (J11 overhangs the edge as delivered: %d points, unchanged)' % len(out))
+    for t in N.GetTracks():
+        for pt in ([t.GetPosition()] if t.Type() == pcbnew.PCB_VIA_T else [t.GetStart(), t.GetEnd()]):
+            if not inside(pt.x, pt.y): fail('track/via outside', ToMM(pt.x), ToMM(pt.y))
+    
+    # --- connectivity: every net with pads on >1 item is one cluster
+    N.BuildConnectivity()
+    conn = N.GetConnectivity()
+    print('unconnected (connectivity engine):', conn.GetUnconnectedCount(True))
+    if conn.GetUnconnectedCount(True): fail('unconnected')
+    
+    # --- copper statistics
+    tw = Counter(); vias = Counter(); layers = Counter(); netlen = defaultdict(float)
+    for t in N.GetTracks():
+        if t.Type() == pcbnew.PCB_VIA_T:
+            vias[(ToMM(t.GetWidth(pcbnew.F_Cu)), ToMM(t.GetDrill()), t.GetNetname() == 'GND')] += 1
+        else:
+            tw[ToMM(t.GetWidth())] += 1; layers[N.GetLayerName(t.GetLayer())] += 1
+            netlen[t.GetNetname()] += ToMM(t.GetLength())
+    print('track segments by width:', dict(tw))
+    print('track segments by layer:', dict(layers))
+    print('vias (dia, drill, is_gnd):', dict(vias))
+    for r in sorted(fn, key=lambda s: (s[0], int(''.join(c for c in s if c.isdigit())))):
+        f = fn[r]
+        print(f'  {r:5s} ({ToMM(f.GetPosition().x):8.3f}, {ToMM(f.GetPosition().y):8.3f}) rot {f.GetOrientationDegrees():5.0f}  {N.GetLayerName(f.GetLayer())}')
+    print('RESULT:', 'OK' if ok else 'PROBLEMS')
+    EOF
+    python3 scripts/verify.py
+   -- result
+    Exit code 1
+    08:52:18: Debug: Adding duplicate image handler for 'PNG file'
+    08:52:18: Debug: Adding duplicate image handler for 'JPEG file'
+    08:52:18: Debug: Adding duplicate image handler for 'TIFF file'
+    08:52:18: Debug: Adding duplicate image handler for 'GIF file'
+    08:52:18: Debug: Adding duplicate image handler for 'PNM file'
+    08:52:18: Debug: Adding duplicate image handler for 'PCX file'
+    08:52:18: Debug: Adding duplicate image handler for 'IFF file'
+    08:52:18: Debug: Adding duplicate image handler for 'Windows icon file'
+    08:52:18: Debug: Adding duplicate image handler for 'Windows cursor file'
+    08:52:18: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    08:52:18: Debug: Adding duplicate image handler for 'TGA file'
+    08:52:18: Debug: Adding duplicate image handler for 'XPM file'
+    J11 at 122.46 124.03 rot 0.0 locked True
+    Traceback (most recent call last):
+      File "/home/workdir/scripts/verify.py", line 44, in <module>
+        if not N.GetBoardPolygonOutlines(outline): fail('no outline polygon')
+               ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^
+    TypeError: BOARD.GetBoardPolygonOutlines() missing 1 required positional argument: 'aInferOutlineIfNecessary'
+
+== MODEL SAYS
+    Final board is written and DRC is stable in all modes; my independent verification script just tripped on an API signature — fixing that and re-running.
+
+== STEP 49: Bash  Re-run independent verification
+    sed -i 's/if not N.GetBoardPolygonOutlines(outline): fail/if not N.GetBoardPolygonOutlines(outline, True): fail/' scripts/verify.py && python3 scripts/verify.py 2>&1 | grep -v "Debug: Adding duplicate"; cmp project/jetson-nano-baseboard.kicad_pro orig/jetson-nano-baseboard.kicad_pro && echo "pro identical"
+   -- result
+    J11 at 122.46 124.03 rot 0.0 locked True
+      (J11 overhangs the edge as delivered: 2 points, unchanged)
+    unconnected (connectivity engine): 0
+    track segments by width: {0.138: 232, 0.2: 83, 0.3: 4, 0.254: 4}
+    track segments by layer: {'F.Cu': 257, 'B.Cu': 62, 'In4_GND.Cu': 2, 'In6_GND.Cu': 2}
+    vias (dia, drill, is_gnd): {(0.5, 0.15, False): 12, (0.5, 0.15, True): 71}
+      C48   ( 119.932,  113.900) rot   -90  F.Cu
+      C50   ( 120.982,  113.900) rot   -90  F.Cu
+      C53   ( 125.434,  111.800) rot   -90  F.Cu
+      C54   ( 126.484,  111.800) rot   -90  F.Cu
+      D6    ( 119.709,  116.400) rot    90  F.Cu
+      D7    ( 125.209,  116.400) rot   -90  F.Cu
+      IC7   ( 124.200,  106.800) rot   -90  F.Cu
+      J11   ( 122.460,  124.030) rot     0  F.Cu
+      J15   ( 125.070,   89.000) rot     0  F.Cu
+      R103  ( 124.434,  103.900) rot   -90  F.Cu
+      R104  ( 118.434,  111.800) rot   -90  F.Cu
+      R105  ( 123.384,  103.900) rot   -90  F.Cu
+      R106  ( 119.484,  111.800) rot   -90  F.Cu
+      R107  ( 123.135,  101.850) rot   -90  F.Cu
+      R108  ( 122.084,  101.850) rot   -90  F.Cu
+      R109  ( 123.936,  113.900) rot   -90  F.Cu
+      R110  ( 124.986,  113.900) rot   -90  F.Cu
+    RESULT: OK
+    pro identical
+
+== STEP 50: Bash  Export final PNG renders into project/renders
+    cd /home/workdir/project && rm -rf renders && mkdir -p renders /home/workdir/work/final_svg && B=jetson-nano-baseboard.kicad_pcb && S=/home/workdir/work/final_svg && \
+    kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,In3.Cu,In4.Cu,In5.Cu,In6.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o $S/ $B >/dev/null 2>&1 && \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,F.CrtYd,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o $S/overview.svg $B >/dev/null 2>&1 && \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,F.SilkS,F.Fab,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o $S/front.svg $B >/dev/null 2>&1 && ls $S && \
+    for f in $S/jetson-nano-baseboard-*.svg; do n=$(basename "$f" .svg); n=${n#jetson-nano-baseboard-}; rsvg-convert -h 1500 -b white "$f" -o "renders/layer-$n.png"; done && \
+    rsvg-convert -h 2200 -b white $S/overview.svg -o renders/overview-all-layers.png && \
+    cd /home/workdir && python3 scripts/crop.py $S/overview.svg project/renders/detail-usb-mux-to-connector.png 113 95.5 131.5 122 70 >/dev/null && \
+    python3 scripts/crop.py $S/overview.svg project/renders/detail-som-socket-escape.png 109 75 135 99 60 >/dev/null && \
+    python3 scripts/crop.py $S/jetson-nano-baseboard-F_Cu.svg project/renders/detail-usbc-pins-front.png 116.5 115 128.5 122.5 110 >/dev/null && \
+    python3 scripts/crop.py $S/jetson-nano-baseboard-B_Cu.svg project/renders/detail-usbc-pins-back.png 116.5 115 128.5 122.5 110 >/dev/null && \
+    (cd project && timeout 300 kicad-cli pcb render --side top --width 2400 --height 1400 --quality basic -o renders/3d-top.png jetson-nano-baseboard.kicad_pcb 2>&1 | tail -2); ls -la project/renders; python3 -c "
+    from PIL import Image
+    import glob
+    for f in sorted(glob.glob('/home/workdir/project/renders/*.png')):
+        print(f.split('/')[-1], Image.open(f).size)"
+   -- result
+    front.svg
+    jetson-nano-baseboard-B_Cu.svg
+    jetson-nano-baseboard-F_Cu.svg
+    jetson-nano-baseboard-In1_5V0_SYS_VIN_Cu.svg
+    jetson-nano-baseboard-In2_SINGAL_Cu.svg
+    jetson-nano-baseboard-In3_SIGNAL_Cu.svg
+    jetson-nano-baseboard-In4_GND_Cu.svg
+    jetson-nano-baseboard-In5_3V3_SYS_SIGNAL_Cu.svg
+    jetson-nano-baseboard-In6_GND_Cu.svg
+    overview.svg
+    Rendering time 0.969 s
+    Successfully created 3D render image
+    total 1072
+    drwxr-xr-x 16 kicad kicad    512 Dec 10 08:53 .
+    drwxr-xr-x 15 kicad kicad    480 Dec 10 08:53 ..
+    -rw-r--r--  1 kicad kicad  41261 Dec 10 08:53 3d-top.png
+    -rw-r--r--  1 kicad kicad  36900 Dec 10 08:52 detail-som-socket-escape.png
+    -rw-r--r--  1 kicad kicad 153099 Dec 10 08:52 detail-usb-mux-to-connector.png
+    -rw-r--r--  1 kicad kicad  53565 Dec 10 08:52 detail-usbc-pins-back.png
+    -rw-r--r--  1 kicad kicad  52840 Dec 10 08:52 detail-usbc-pins-front.png
+    -rw-r--r--  1 kicad kicad  67203 Dec 10 08:52 layer-B_Cu.png
+    -rw-r--r--  1 kicad kicad  89052 Dec 10 08:52 layer-F_Cu.png
+    -rw-r--r--  1 kicad kicad  94302 Dec 10 08:52 layer-In1_5V0_SYS_VIN_Cu.png
+    -rw-r--r--  1 kicad kicad  59518 Dec 10 08:52 layer-In2_SINGAL_Cu.png
+    -rw-r--r--  1 kicad kicad  55980 Dec 10 08:52 layer-In3_SIGNAL_Cu.png
+    -rw-r--r--  1 kicad kicad  55387 Dec 10 08:52 layer-In4_GND_Cu.png
+    -rw-r--r--  1 kicad kicad  55299 Dec 10 08:52 layer-In5_3V3_SYS_SIGNAL_Cu.png
+    -rw-r--r--  1 kicad kicad  54719 Dec 10 08:52 layer-In6_GND_Cu.png
+    -rw-r--r--  1 kicad kicad 195690 Dec 10 08:52 overview-all-layers.png
+    3d-top.png (2384, 1376)
+    detail-som-socket-escape.png (1560, 1440)
+    detail-usb-mux-to-connector.png (1295, 1856)
+    detail-usbc-pins-back.png (1320, 825)
+    detail-usbc-pins-front.png (1320, 825)
+    layer-B_Cu.png (2734, 1500)
+    layer-F_Cu.png (2734, 1500)
+    layer-In1_5V0_SYS_VIN_Cu.png (2734, 1500)
+    layer-In2_SINGAL_Cu.png (2734, 1500)
+    layer-In3_SIGNAL_Cu.png (2734, 1500)
+    layer-In4_GND_Cu.png (2734, 1500)
+    ... (3 more lines; use --full)
+
+== STEP 51: Read  /home/workdir/project/renders/overview-all-layers.png
+    {
+      "file_path": "/home/workdir/project/renders/overview-all-layers.png"
+    }
+   -- result
+    [image]
+
+== STEP 52: Read  /home/workdir/project/renders/3d-top.png
+    {
+      "file_path": "/home/workdir/project/renders/3d-top.png"
+    }
+   -- result
+    [image]
+
+== STEP 53: Bash  Move four labels clear of traces, rebuild final, DRC and verify
+    python3 - <<'EOF'
+    p = '/home/workdir/scripts/build.py'
+    s = open(p).read()
+    old = """ref_text('C48', pad('C48', '1')[0] - 1.95, YL - 0.4)
+    ref_text('C50', pad('C48', '1')[0] - 1.95, YL + 0.6)
+    ref_text('R109', pad('R110', '1')[0] + 2.35, YL - 0.4)
+    ref_text('R110', pad('R110', '1')[0] + 2.35, YL + 0.6)
+    """
+    new = """xc48 = pad('D6', '10')[0] - 1.75           # west of the RX1 links
+    ref_text('C48', xc48, YL - 0.4)
+    ref_text('C50', xc48, YL + 0.6)
+    xr110 = pad('D7', '1')[0] + 2.15           # east of the TX2 links
+    ref_text('R109', xr110, YL - 0.4)
+    ref_text('R110', xr110, YL + 0.6)
+    """
+    assert old in s
+    open(p, 'w').write(s.replace(old, new))
+    EOF
+    python3 scripts/build.py | head -2 && cp orig/jetson-nano-baseboard.kicad_pro project/jetson-nano-baseboard.kicad_pro && for opt in "" "--refill-zones"; do kicad-cli pcb drc --severity-all --format json --units mm $opt -o work/drc/final.json project/jetson-nano-baseboard.kicad_pcb >/dev/null 2>&1; python3 - "$opt" <<'EOF'
+    import json, sys
+    from collections import Counter
+    d = json.load(open('/home/workdir/work/drc/final.json'))
+    print(repr(sys.argv[1]), dict(Counter((v['type'], v['severity']) for v in d['violations'])), "unconnected:", len(d['unconnected_items']))
+    for v in d['violations']:
+        if v['type'] not in ('lib_footprint_issues',):
+            print('  ', v['severity'], v['type'], '|', ' ; '.join(i['description'] for i in v['items']))
+    EOF
+    done; python3 scripts/verify.py 2>&1 | grep -E "J11|unconnected|RESULT|FAIL"; cmp project/jetson-nano-baseboard.kicad_pro orig/jetson-nano-baseboard.kicad_pro && echo "pro identical"
+   -- result
+    saved /home/workdir/project/jetson-nano-baseboard.kicad_pcb
+    tuning: TX6 N bumps amp 0.379 x2, RX1 P loop +1.547, TX2 P loop +1.436
+    '' {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1} unconnected: 0
+       error footprint_type_mismatch | Footprint J11
+       warning isolated_copper | Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1
+       warning isolated_copper | Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0
+       warning text_height | Reference field of J11
+    '--refill-zones' {('footprint_type_mismatch', 'error'): 1, ('isolated_copper', 'warning'): 2, ('lib_footprint_issues', 'warning'): 17, ('text_height', 'warning'): 1} unconnected: 0
+       error footprint_type_mismatch | Footprint J11
+       warning isolated_copper | Zone [VIN] on In1_5V0_SYS_VIN.Cu, priority 1
+       warning isolated_copper | Zone [5V0_SYS] on In1_5V0_SYS_VIN.Cu, priority 0
+       warning text_height | Reference field of J11
+    J11 at 122.46 124.03 rot 0.0 locked True
+      (J11 overhangs the edge as delivered: 2 points, unchanged)
+    unconnected (connectivity engine): 0
+      J11   ( 122.460,  124.030) rot     0  F.Cu
+    RESULT: OK
+    pro identical
+
+== MODEL SAYS
+    Final board passes all checks again after the label tweak. Regenerating the PNG renders from this final file and cleaning up scratch files.
+
+== STEP 54: Bash  Regenerate final renders and remove scratch directory
+    cd /home/workdir/project && rm -rf renders /home/workdir/work/final_svg && mkdir -p renders /home/workdir/work/final_svg && B=jetson-nano-baseboard.kicad_pcb && S=/home/workdir/work/final_svg && \
+    kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,In3.Cu,In4.Cu,In5.Cu,In6.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o $S/ $B >/dev/null 2>&1 && \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,B.Cu,F.SilkS,F.CrtYd,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o $S/overview.svg $B >/dev/null 2>&1 && \
+    for f in $S/jetson-nano-baseboard-*.svg; do n=$(basename "$f" .svg); n=${n#jetson-nano-baseboard-}; rsvg-convert -h 1500 -b white "$f" -o "renders/layer-$n.png"; done && \
+    rsvg-convert -h 2200 -b white $S/overview.svg -o renders/overview-all-layers.png && \
+    cd /home/workdir && python3 scripts/crop.py $S/overview.svg project/renders/detail-usb-mux-to-connector.png 113 95.5 131.5 122 70 >/dev/null && \
+    python3 scripts/crop.py $S/overview.svg project/renders/detail-som-socket-escape.png 109 75 135 99 60 >/dev/null && \
+    python3 scripts/crop.py $S/jetson-nano-baseboard-F_Cu.svg project/renders/detail-usbc-pins-front.png 116.5 115 128.5 122.5 110 >/dev/null && \
+    python3 scripts/crop.py $S/jetson-nano-baseboard-B_Cu.svg project/renders/detail-usbc-pins-back.png 116.5 115 128.5 122.5 110 >/dev/null && \
+    (cd project && timeout 300 kicad-cli pcb render --side top --width 2400 --height 1400 --quality basic -o renders/3d-top.png jetson-nano-baseboard.kicad_pcb 2>&1 | tail -1) && \
+    cmp project/jetson-nano-baseboard.kicad_pro orig/jetson-nano-baseboard.kicad_pro && echo "pro identical" && ls project/renders && rm -rf work && ls -la /home/workdir /home/workdir/project | grep -v kicad_sch
+   -- result
+    Successfully created 3D render image
+    pro identical
+    3d-top.png
+    detail-som-socket-escape.png
+    detail-usb-mux-to-connector.png
+    detail-usbc-pins-back.png
+    detail-usbc-pins-front.png
+    layer-B_Cu.png
+    layer-F_Cu.png
+    layer-In1_5V0_SYS_VIN_Cu.png
+    layer-In2_SINGAL_Cu.png
+    layer-In3_SIGNAL_Cu.png
+    layer-In4_GND_Cu.png
+    layer-In5_3V3_SYS_SIGNAL_Cu.png
+    layer-In6_GND_Cu.png
+    overview-all-layers.png
+    /home/workdir:
+    total 8
+    drwxr-xr-x  5 kicad kicad  160 Dec 10 08:54 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x  4 kicad kicad  128 Dec 10 08:54 orig
+    drwxr-xr-x 15 kicad kicad  480 Dec 10 08:54 project
+    drwxr-xr-x 11 kicad kicad  352 Dec 10 08:52 scripts
+    
+    /home/workdir/project:
+    total 5676
+    drwxr-xr-x 15 kicad kicad     480 Dec 10 08:54 .
+    drwxr-xr-x  5 kicad kicad     160 Dec 10 08:54 ..
+    -rw-r--r--  1 kicad kicad   11358 Dec 10 08:02 LICENSE
+    -rw-r--r--  1 kicad kicad 1799142 Dec 10 08:53 jetson-nano-baseboard.kicad_pcb
+    -rw-r--r--  1 kicad kicad    2308 Dec 10 08:03 jetson-nano-baseboard.kicad_prl
+    -rw-r--r--  1 kicad kicad   17865 Dec 10 08:53 jetson-nano-baseboard.kicad_pro
+    drwxr-xr-x 16 kicad kicad     512 Dec 10 08:54 renders
+
+== STEP 55: Read  /home/workdir/project/renders/detail-usb-mux-to-connector.png
+    {
+      "file_path": "/home/workdir/project/renders/detail-usb-mux-to-connector.png"
+    }
+   -- result
+    [image]
+
+== STEP 56: Bash  Prune scratch scripts and confirm final state
+    rm -f scripts/inspect.py scripts/nets.py scripts/fpdump.py scripts/netcheck.py scripts/drc.sh scripts/render.sh && ls scripts orig project/renders && python3 scripts/verify.py 2>&1 | grep -E "RESULT|unconnected|vias|by layer"
+   -- result
+    orig:
+    jetson-nano-baseboard.kicad_pcb
+    jetson-nano-baseboard.kicad_pro
+    
+    project/renders:
+    3d-top.png
+    detail-som-socket-escape.png
+    detail-usb-mux-to-connector.png
+    detail-usbc-pins-back.png
+    detail-usbc-pins-front.png
+    layer-B_Cu.png
+    layer-F_Cu.png
+    layer-In1_5V0_SYS_VIN_Cu.png
+    layer-In2_SINGAL_Cu.png
+    layer-In3_SIGNAL_Cu.png
+    layer-In4_GND_Cu.png
+    layer-In5_3V3_SYS_SIGNAL_Cu.png
+    layer-In6_GND_Cu.png
+    overview-all-layers.png
+    
+    scripts:
+    build.py
+    crop.py
+    verify.py
+    unconnected (connectivity engine): 0
+    track segments by layer: {'F.Cu': 257, 'B.Cu': 62, 'In4_GND.Cu': 2, 'In6_GND.Cu': 2}
+    vias (dia, drill, is_gnd): {(0.5, 0.15, False): 12, (0.5, 0.15, True): 71}
+    RESULT: OK
+
+== MODEL SAYS
+    All 16 parts are placed on the board and every connection is routed: DRC reports 0 unconnected items and no clearance, short, courtyard or edge errors. J11 is untouched and still locked.
+    
+    One DRC error remains, and it was there before I started: J11's footprint is flagged "SMD" although it has through-hole pins. Fixing it means editing the locked part's assembly attribute, so I left it. The remaining warnings are also pre-existing: the two In1 supply planes have nothing to connect to on this cut-down board, the footprint libraries aren't installed, and J11's reference text is 0.7 mm.
+    
+    ## Placement
+    
+    - **J15 (SoM socket)**: along the top edge, centred, with the module lying over the board towards J11. This is the only orientation where the module stays on the board, but it puts J11 under the module's far end — worth checking against your mechanical intent.
+    - **IC7 (mux)**: just above J11, SoM side facing J15 and connector side facing J11.
+    - **D6 / D7 (ESD)**: directly above the J11 pads they protect, so TX1, RX2 and ground drop straight in.
+    - **Caps and 0R links**: in pairs, each centred on its ESD channel or mux pins.
+    
+    ## Routing
+    
+    - **Layers**: SuperSpeed and USB 2.0 pairs are 0.138 mm tracks with a 0.125 mm gap on F.Cu and B.Cu; vias are 0.5 / 0.15 mm, both from the Default net class.
+    - **TX6**: stays on the top layer with no vias. It leaves the inner pad row under the socket body and exits through the key gap.
+    - **RX6 and USB1 D+/D−**: drop to B.Cu right at the socket. The RX6 via pair also swaps the pair order, which the mux pinout requires.
+    - **RX1 and TX2**: reach J11's lower through-hole row on B.Cu, because those pins can only be entered from below.
+    - **Length matching**: the two legs of each SuperSpeed pair are matched to within 0.07 mm, using small tuning bumps on TX6 and a short loop on RX1 and TX2 near J11.
+    - **Ground**: every J15 ground pad has a via to the ground planes (71 ground vias in total).
+    
+    ## Things I did that you might not expect
+    
+    - **J11 thermal errors fixed**: the board came with four "starved thermal" errors on two J11 shield pins. I cleared them with one short ground spoke per pin on each ground plane (In4 and In6).
+    - **Reference text enlarged**: the 16 placed parts' designators went from 0.7 mm to 0.8 mm, the board's own minimum, and were moved clear of pads.
+    - **Via drill is small**: 0.15 mm through a 1.6 mm board is what the net class specifies, but it is aggressive for fabrication. Say if you want 0.2 mm instead; it is a one-line change in the build script.
+    - **Backup and script**: the original board is in `orig/`, and `scripts/build.py` regenerates the result from it. The `.kicad_pro` is byte-identical to the original.
+    
+    Files are in `/home/workdir/project`:
+    - `jetson-nano-baseboard.kicad_pcb`
+    - `renders/overview-all-layers.png`
+    - `renders/detail-usb-mux-to-connector.png`
+    - `renders/detail-som-socket-escape.png`
+    - `renders/detail-usbc-pins-front.png`
+    - `renders/detail-usbc-pins-back.png`
+    - `renders/3d-top.png`
+    - `renders/layer-*.png` (one per copper layer, eight files)
+
+== FINISHED: success, 60 turns, 52.4 minutes

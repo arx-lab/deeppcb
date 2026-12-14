@@ -1,0 +1,1724 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `mppt-2420-hc.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 20 parts.
+    
+    One part, J1, is placed and locked: leave it where it is. The other 19 parts stand in rows below the board outline:
+    
+    C1, C2, C3, C4, C6, C10, C12, D14, D15, D16, Q1, Q2, R1, R2, R3, R4, R5, R12, U1
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-fable-5-2, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== STEP 1: Bash  List project files and check KiCad tooling
+    ls -la && ls -la project/ && which kicad-cli && kicad-cli --version && python3 -c "import pcbnew; print(pcbnew.Version())"
+   -- result
+    total 8
+    drwxr-xr-x  3 kicad kicad   96 Dec 10 20:38 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x 17 kicad kicad  544 Dec 10 20:38 project
+    total 576
+    drwxr-xr-x 17 kicad kicad    544 Dec 10 20:38 .
+    drwxr-xr-x  3 kicad kicad     96 Dec 10 20:38 ..
+    -rw-r--r--  1 kicad kicad   9071 Dec 10 20:38 can.sch
+    -rw-r--r--  1 kicad kicad  38113 Dec 10 20:38 dcdc.sch
+    -rw-r--r--  1 kicad kicad    172 Dec 10 20:38 fp-lib-table
+    -rw-r--r--  1 kicad kicad  15304 Dec 10 20:38 libre-solar.kicad_wks
+    -rw-r--r--  1 kicad kicad  17523 Dec 10 20:38 load-switch.sch
+    -rw-r--r--  1 kicad kicad  38623 Dec 10 20:38 mcu.sch
+    -rw-r--r--  1 kicad kicad  38302 Dec 10 20:38 mppt-2420-hc-cache.lib
+    -rw-r--r--  1 kicad kicad 285617 Dec 10 20:38 mppt-2420-hc.kicad_pcb
+    -rw-r--r--  1 kicad kicad  10617 Dec 10 20:38 mppt-2420-hc.kicad_pro
+    -rw-r--r--  1 kicad kicad   4125 Dec 10 20:38 mppt-2420-hc.pro
+    -rw-r--r--  1 kicad kicad  15914 Dec 10 20:38 mppt-2420-hc.sch
+    -rw-r--r--  1 kicad kicad  31015 Dec 10 20:38 power-supply.sch
+    -rw-r--r--  1 kicad kicad   2859 Dec 10 20:38 project.dcm
+    -rw-r--r--  1 kicad kicad  45113 Dec 10 20:38 project.lib
+    -rw-r--r--  1 kicad kicad    141 Dec 10 20:38 sym-lib-table
+    /usr/bin/kicad-cli
+    10.0.8
+    10.0.8
+
+== STEP 2: Bash  Inspect board: layers, footprints, pads, zones, nets
+    mkdir -p scripts && cat > scripts/inspect.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    print("layers enabled:", [b.GetLayerName(l) for l in b.GetEnabledLayers().Seq()])
+    print("copper layer count", b.GetCopperLayerCount())
+    bb = b.GetBoardEdgesBoundingBox()
+    print("edge bbox", pcbnew.ToMM(bb.GetX()), pcbnew.ToMM(bb.GetY()), pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom()))
+    for d in b.GetDrawings():
+        if d.GetLayerName()=="Edge.Cuts":
+            print("EDGE", d.GetClass(), d.ShowShape() if hasattr(d,'ShowShape') else '', [ (pcbnew.ToMM(p.x),pcbnew.ToMM(p.y)) for p in ([d.GetStart(), d.GetEnd()] if hasattr(d,'GetStart') else [])])
+        else:
+            print("DRAW", d.GetClass(), d.GetLayerName())
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        bbx = fp.GetBoundingBox(False)
+        print("FP", fp.GetReference(), fp.GetValue(), fp.GetFPID().GetUniStringLibItemName(), "pos", pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), "rot", fp.GetOrientationDegrees(), "layer", fp.GetLayerName(), "locked", fp.IsLocked(), "bbox", pcbnew.ToMM(bbx.GetX()), pcbnew.ToMM(bbx.GetY()), pcbnew.ToMM(bbx.GetWidth()), pcbnew.ToMM(bbx.GetHeight()))
+        for pad in fp.Pads():
+            pp = pad.GetPosition()
+            print("   PAD", pad.GetNumber(), pad.GetNetname(), "at", pcbnew.ToMM(pp.x), pcbnew.ToMM(pp.y), "size", pcbnew.ToMM(pad.GetSizeX()), pcbnew.ToMM(pad.GetSizeY()), "shape", pad.ShowPadShape(pcbnew.F_Cu) if hasattr(pad,'ShowPadShape') else '', "attr", pad.GetAttribute(), "drill", pcbnew.ToMM(pad.GetDrillSizeX()), "layers", [b.GetLayerName(l) for l in pad.GetLayerSet().Seq() if pcbnew.IsCopperLayer(l)])
+    print("tracks", len(b.GetTracks()))
+    for z in b.Zones():
+        print("ZONE", z.GetNetname(), z.GetLayerName(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "prio", z.GetAssignedPriority(), "keepout", z.GetIsRuleArea(), "bbox", [pcbnew.ToMM(v) for v in (z.GetBoundingBox().GetX(), z.GetBoundingBox().GetY(), z.GetBoundingBox().GetRight(), z.GetBoundingBox().GetBottom())], "filled", z.IsFilled(), "minw", pcbnew.ToMM(z.GetMinThickness()), "clr", pcbnew.ToMM(z.GetLocalClearance().value() if z.GetLocalClearance() is not None and hasattr(z.GetLocalClearance(),'value') else 0), "padconn", z.GetPadConnection())
+        ol = z.Outline()
+        for i in range(ol.OutlineCount()):
+            o = ol.Outline(i)
+            print("   outline", [(pcbnew.ToMM(o.CPoint(j).x), pcbnew.ToMM(o.CPoint(j).y)) for j in range(o.PointCount())])
+    nets = b.GetNetsByName()
+    for name, net in nets.items():
+        print("NET", net.GetNetCode(), name, net.GetNetClassName())
+    EOF
+    python3 scripts/inspect.py project/mppt-2420-hc.kicad_pcb
+   -- result
+    layers enabled: ['Top', 'F.Mask', 'Bottom', 'B.Mask', 'GND', 'F.Silkscreen', '3V3', 'B.Silkscreen', 'F.Adhesive', 'B.Adhesive', 'F.Paste', 'B.Paste', 'User.Drawings', 'User.Comments', 'User.Eco1', 'User.Eco2', 'Edge.Cuts', 'Margin', 'B.Courtyard', 'F.Courtyard', 'B.Fab', 'F.Fab']
+    copper layer count 4
+    edge bbox 99.925 39.925 200.075 140.075
+    EDGE PCB_SHAPE Arc [(100.0, 44.0), (104.0, 40.0)]
+    EDGE PCB_SHAPE Line [(100.0, 137.0), (100.0, 44.0)]
+    EDGE PCB_SHAPE Arc [(103.0, 140.0), (100.0, 137.0)]
+    EDGE PCB_SHAPE Line [(104.0, 40.0), (149.0, 40.0)]
+    EDGE PCB_SHAPE Arc [(119.0, 136.0), (121.0, 136.0)]
+    EDGE PCB_SHAPE Line [(119.0, 140.0), (103.0, 140.0)]
+    EDGE PCB_SHAPE Line [(119.0, 140.0), (119.0, 136.0)]
+    EDGE PCB_SHAPE Line [(121.0, 140.0), (121.0, 136.0)]
+    EDGE PCB_SHAPE Line [(121.0, 140.0), (179.0, 140.0)]
+    EDGE PCB_SHAPE Line [(149.0, 46.0), (149.0, 40.0)]
+    EDGE PCB_SHAPE Line [(151.0, 40.0), (196.0, 40.0)]
+    EDGE PCB_SHAPE Arc [(151.0, 46.0), (149.0, 46.0)]
+    EDGE PCB_SHAPE Line [(151.0, 46.0), (151.0, 40.0)]
+    EDGE PCB_SHAPE Arc [(179.0, 136.0), (181.0, 136.0)]
+    EDGE PCB_SHAPE Line [(179.0, 140.0), (179.0, 136.0)]
+    EDGE PCB_SHAPE Line [(181.0, 140.0), (181.0, 136.0)]
+    EDGE PCB_SHAPE Line [(181.0, 140.0), (197.0, 140.0)]
+    EDGE PCB_SHAPE Arc [(196.0, 40.0), (200.0, 44.0)]
+    EDGE PCB_SHAPE Arc [(200.0, 137.0), (197.0, 140.0)]
+    EDGE PCB_SHAPE Line [(200.0, 137.0), (200.0, 44.0)]
+    FP R4 4R7 R_1206_3216 pos 129.53 178.485 rot 0.0 layer Top locked False bbox 127.305 177.36 4.45 2.25
+       PAD 1 GND at 128.03 178.485 size 1.0 1.8 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+       PAD 2 Net-(C6-Pad2) at 131.03 178.485 size 1.0 1.8 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+    FP R1 3R3 R_0805_2012 pos 113.81 178.285 rot 0.0 layer Top locked False bbox 112.035 177.36 3.55 1.85
+       PAD 1 Net-(D14-Pad2) at 112.81 178.285 size 1.1 1.4 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+       PAD 2 /DC/DC/HS_DRV at 114.81 178.285 size 1.1 1.4 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+    FP R2 3R3 R_0805_2012 pos 118.9 178.285 rot 0.0 layer Top locked False bbox 117.125 177.36 3.55 1.85
+       PAD 1 Net-(D15-Pad2) at 117.9 178.285 size 1.1 1.4 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+       PAD 2 /DC/DC/LS_DRV at 119.9 178.285 size 1.1 1.4 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+    FP R5 3R3 R_0805_2012 pos 135.07 178.285 rot 0.0 layer Top locked False bbox 133.295 177.36 3.55 1.85
+       PAD 1 Net-(D16-Pad1) at 134.07 178.285 size 1.1 1.4 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+       PAD 2 Net-(C10-Pad1) at 136.07 178.285 size 1.1 1.4 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+    FP J1 MKDS 5/ 2-9,5 Phoenix_Contact_MKDS_5-2-9,5 pos 126.25 132.0 rot 0.0 layer Top locked True bbox 120.8792 127.15 19.7016 12.9
+       PAD 1 /DCDC_HV+ at 126.25 132.0 size 2.5 2.5 shape Circle attr 0 drill 1.3 layers ['Top', 'Bottom', 'GND', '3V3', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu']
+       PAD 2  at 135.75 132.0 size 2.5 2.5 shape Circle attr 0 drill 1.3 layers ['Top', 'Bottom', 'GND', '3V3', 'In3.Cu', 'In4.Cu', 'In5.Cu', 'In6.Cu', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu']
+    FP C10 100nF C_0603_1608 pos 156.115046 152.77 rot 0.0 layer Top locked False bbox 154.690046 152.095 2.85 1.35
+       PAD 1 Net-(C10-Pad1) at 155.315046 152.77 size 0.8 0.9 shape Rounded rectangle attr 1 drill 0.0 layers ['Top']
+    ... (76 more lines; use --full)
+
+== STEP 3: Bash  Show board header and project settings
+    cd /home/workdir/project && head -150 mppt-2420-hc.kicad_pcb && cat mppt-2420-hc.kicad_pro
+   -- result
+    (kicad_pcb
+    	(version 20260206)
+    	(generator "pcbnew")
+    	(generator_version "10.0")
+    	(general
+    		(thickness 1.6)
+    		(legacy_teardrops no)
+    	)
+    	(paper "A4")
+    	(title_block
+    		(title "MPPT 2420 HC")
+    		(date "2021-05-03")
+    		(rev "0.2.3")
+    		(company "Libre Solar Technologies GmbH")
+    		(comment 1 "Licensed under CERN-OHL-W version 2")
+    		(comment 2 "Design: Martin Jäger")
+    	)
+    	(layers
+    		(0 "F.Cu" signal "Top")
+    		(4 "In1.Cu" power "GND")
+    		(6 "In2.Cu" power "3V3")
+    		(2 "B.Cu" signal "Bottom")
+    		(9 "F.Adhes" user "F.Adhesive")
+    		(11 "B.Adhes" user "B.Adhesive")
+    		(13 "F.Paste" user)
+    		(15 "B.Paste" user)
+    		(5 "F.SilkS" user "F.Silkscreen")
+    		(7 "B.SilkS" user "B.Silkscreen")
+    		(1 "F.Mask" user)
+    		(3 "B.Mask" user)
+    		(17 "Dwgs.User" user "User.Drawings")
+    		(19 "Cmts.User" user "User.Comments")
+    		(21 "Eco1.User" user "User.Eco1")
+    		(23 "Eco2.User" user "User.Eco2")
+    		(25 "Edge.Cuts" user)
+    		(27 "Margin" user)
+    		(31 "F.CrtYd" user "F.Courtyard")
+    		(29 "B.CrtYd" user "B.Courtyard")
+    		(35 "F.Fab" user)
+    		(33 "B.Fab" user)
+    ... (471 more lines; use --full)
+
+== STEP 4: Bash  Find zone definitions and library tables
+    grep -n "zone" mppt-2420-hc.kicad_pcb | head -40; grep -c "" mppt-2420-hc.kicad_pcb; cat fp-lib-table sym-lib-table
+   -- result
+    4051:			(zone_connect 1)
+    11323:	(zone
+    11927:	(zone
+    12056:	(zone
+    12086:	(zone
+    12153
+    (fp_lib_table
+      (lib (name LibreSolar_github)(type Github)(uri https://github.com/LibreSolar/kicad-footprints)(options "")(descr "LibreSolar common footprints library"))
+    )
+    (sym_lib_table
+      (lib (name Project)(type Legacy)(uri ${KIPRJMOD}/project.lib)(options "")(descr "All symbols contained in this project"))
+    )
+
+== STEP 5: Bash  Show zone definitions in board file
+    sed -n 11323,11360p mppt-2420-hc.kicad_pcb; echo ......; sed -n 11927,11965p mppt-2420-hc.kicad_pcb; echo .....; sed -n 12056,12153p mppt-2420-hc.kicad_pcb
+   -- result
+    	(zone
+    		(net "GND")
+    		(layer "B.Cu")
+    		(uuid "60b63d90-e973-4ea5-bcb2-d4191ed3c990")
+    		(hatch edge 0.508)
+    		(connect_pads yes
+    			(clearance 0.25)
+    		)
+    		(min_thickness 0.254)
+    		(fill yes
+    			(thermal_gap 0.508)
+    			(thermal_bridge_width 0.508)
+    			(smoothing fillet)
+    			(radius 1)
+    			(island_removal_mode 0)
+    		)
+    		(polygon
+    			(pts
+    				(xy 149 40.146447) (xy 149 46.000001) (xy 149.002406 46.098254) (xy 149.040744 46.290986) (xy 149.115945 46.472538)
+    				(xy 149.225119 46.635928) (xy 149.364073 46.774882) (xy 149.527463 46.884055) (xy 149.709013 46.959256)
+    				(xy 149.901746 46.997593) (xy 150.098254 46.997593) (xy 150.290987 46.959256) (xy 150.472537 46.884055)
+    				(xy 150.635928 46.774881) (xy 150.774881 46.635928) (xy 150.884055 46.472537) (xy 150.959256 46.290987)
+    				(xy 150.997593 46.098254) (xy 151 46) (xy 151 40.146447) (xy 151.146447 40) (xy 196 40) (xy 196.201718 40.002933)
+    				(xy 196.593283 40.042102) (xy 196.978381 40.119317) (xy 197.354039 40.2339) (xy 197.716668 40.384757)
+    				(xy 198.062755 40.570427) (xy 198.388982 40.78913) (xy 198.692198 41.038751) (xy 198.969492 41.316896)
+    				(xy 199.218181 41.620876) (xy 199.435878 41.947766) (xy 199.62049 42.294428) (xy 199.770228 42.657504)
+    				(xy 199.883665 43.033525) (xy 199.959694 43.418836) (xy 199.997656 43.808984) (xy 200 43.999983)
+    				(xy 200 137.000031) (xy 199.996952 137.174447) (xy 199.958379 137.509764) (xy 199.882703 137.837789)
+    				(xy 199.770772 138.155287) (xy 199.624001 138.458247) (xy 199.444228 138.742875) (xy 199.233725 139.005578)
+    				(xy 198.995117 139.243073) (xy 198.731434 139.452346) (xy 198.445969 139.630787) (xy 198.142327 139.77614)
+    				(xy 197.824309 139.886586) (xy 197.495934 139.960729) (xy 197.162196 139.997726) (xy 197 140) (xy 181.146447 140)
+    				(xy 181 139.853553) (xy 181 135.999998) (xy 180.997593 135.901745) (xy 180.959256 135.709013) (xy 180.884055 135.527463)
+    				(xy 180.774881 135.364072) (xy 180.635926 135.225117) (xy 180.472538 135.115945) (xy 180.290987 135.040744)
+    				(xy 180.098254 135.002407) (xy 179.901743 135.002407) (xy 179.709013 135.040744) (xy 179.527461 135.115945)
+    				(xy 179.364074 135.225117) (xy 179.225117 135.364074) (xy 179.115945 135.527461) (xy 179.040744 135.709013)
+    				(xy 179.002406 135.901747) (xy 179 135.999998) (xy 179 139.853553) (xy 178.853553 140) (xy 121.146447 140)
+    				(xy 121 139.853553) (xy 121 135.999998) (xy 120.997593 135.901745) (xy 120.959256 135.709013) (xy 120.884055 135.527463)
+    				(xy 120.774881 135.364072) (xy 120.635926 135.225117) (xy 120.472538 135.115945) (xy 120.290987 135.040744)
+    ......
+    	(zone
+    ... (137 more lines; use --full)
+
+== STEP 6: Bash  Export initial per-layer renders of the board
+    cd /home/workdir && mkdir -p layers0 && kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers0/ project/mppt-2420-hc.kicad_pcb 2>&1 | tail -5; ls layers0; for f in layers0/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done; ls -la layers0
+   -- result
+    Plotted to 'layers0/mppt-2420-hc-Top.svg'.
+    Plotted to 'layers0/mppt-2420-hc-GND.svg'.
+    Plotted to 'layers0/mppt-2420-hc-3V3.svg'.
+    Plotted to 'layers0/mppt-2420-hc-Bottom.svg'.
+    Done.
+    mppt-2420-hc-3V3.svg
+    mppt-2420-hc-Bottom.svg
+    mppt-2420-hc-GND.svg
+    mppt-2420-hc-Top.svg
+    total 176
+    drwxr-xr-x 10 kicad kicad   320 Dec 10 20:39 .
+    drwxr-xr-x  5 kicad kicad   160 Dec 10 20:39 ..
+    -rw-r--r--  1 kicad kicad 20570 Dec 10 20:39 mppt-2420-hc-3V3.png
+    -rw-r--r--  1 kicad kicad  7641 Dec 10 20:39 mppt-2420-hc-3V3.svg
+    -rw-r--r--  1 kicad kicad 30487 Dec 10 20:39 mppt-2420-hc-Bottom.png
+    -rw-r--r--  1 kicad kicad 32609 Dec 10 20:39 mppt-2420-hc-Bottom.svg
+    -rw-r--r--  1 kicad kicad 26002 Dec 10 20:39 mppt-2420-hc-GND.png
+    -rw-r--r--  1 kicad kicad 11543 Dec 10 20:39 mppt-2420-hc-GND.svg
+    -rw-r--r--  1 kicad kicad 17972 Dec 10 20:39 mppt-2420-hc-Top.png
+    -rw-r--r--  1 kicad kicad 19447 Dec 10 20:39 mppt-2420-hc-Top.svg
+
+== STEP 7: Read  /home/workdir/layers0/mppt-2420-hc-Bottom.png
+    {
+      "file_path": "/home/workdir/layers0/mppt-2420-hc-Bottom.png"
+    }
+   -- result
+    [image]
+
+== STEP 8: Read  /home/workdir/layers0/mppt-2420-hc-GND.png
+    {
+      "file_path": "/home/workdir/layers0/mppt-2420-hc-GND.png"
+    }
+   -- result
+    [image]
+
+== STEP 9: Read  /home/workdir/layers0/mppt-2420-hc-Top.png
+    {
+      "file_path": "/home/workdir/layers0/mppt-2420-hc-Top.png"
+    }
+   -- result
+    [image]
+
+== STEP 10: Bash  List components in DC/DC schematic sheet
+    cd /home/workdir/project && grep -n -A12 '^\$Comp' dcdc.sch | grep -E '^[0-9]+-(L|U|P|F 0|F 1|F 2) ' | head -150
+   -- result
+    17-L Project:C C10
+    18-U 1 1 58A85D67
+    19-P 9600 5400
+    20-F 0 "C10" H 9620 5470 50  0000 L CNN
+    21-F 1 "100nF" H 9620 5330 50  0000 L CNN
+    22-F 2 "LibreSolar:C_0603_1608" H 9600 5400 50  0001 C CNN
+    30-L Project:C C4
+    31-U 1 1 58AC5948
+    32-P 5300 2500
+    33-F 0 "C4" H 5325 2575 50  0000 L CNN
+    34-F 1 "100nF" H 5325 2425 50  0000 L CNN
+    35-F 2 "LibreSolar:C_0805_2012" H 5300 2500 50  0001 C CNN
+    43-L Project:C C6
+    44-U 1 1 58AC7446
+    45-P 7800 2800
+    46-F 0 "C6" H 7825 2875 50  0000 L CNN
+    47-F 1 "2.2nF" H 7825 2725 50  0000 L CNN
+    48-F 2 "LibreSolar:C_0603_1608" H 7800 2600 50  0001 C CNN
+    56-L Project:R R4
+    57-U 1 1 58AC810E
+    58-P 7800 3300
+    59-F 0 "R4" V 7730 3300 50  0000 C CNN
+    60-F 1 "4R7" V 7870 3300 50  0000 C CNN
+    61-F 2 "LibreSolar:R_1206_3216" H 7800 3300 50  0001 C CNN
+    69-L Device:L L1
+    70-U 1 1 58ACD441
+    71-P 8150 2500
+    74-F 0 "L1" V 8250 2500 50  0000 C CNN
+    75-F 1 "53µH" V 8075 2500 50  0000 C CNN
+    76-F 2 "LibreSolar:Inductor_Toroid_D32.8mm_4mm2" V 8350 2500 50  0001 C CNN
+    84-L Project:C C12
+    85-U 1 1 58AD9379
+    86-P 7800 4800
+    87-F 0 "C12" H 7820 4870 50  0000 L CNN
+    88-F 1 "2.2µF" H 7820 4730 50  0000 L CNN
+    89-F 2 "LibreSolar:C_0603_1608" H 7800 4800 50  0001 C CNN
+    98-L LibreSolar:CP C2
+    99-U 1 1 58A857B0
+    100-P 4500 2500
+    103-F 0 "C2" H 4525 2575 50  0000 L CNN
+    ... (110 more lines; use --full)
+
+== STEP 11: Bash  Dump footprint graphics and courtyards for key parts
+    cd /home/workdir && cat > scripts/fpdetail.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    refs = sys.argv[2:]
+    for fp in b.GetFootprints():
+        if fp.GetReference() not in refs: continue
+        p = fp.GetPosition()
+        print("==", fp.GetReference(), "pos", pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), "attrs", fp.GetAttributes())
+        for g in fp.GraphicalItems():
+            cls = g.GetClass()
+            if cls == "PCB_SHAPE":
+                s = g
+                print("  ", g.GetLayerName(), s.ShowShape(), "start", pcbnew.ToMM(s.GetStart().x)-pcbnew.ToMM(p.x), pcbnew.ToMM(s.GetStart().y)-pcbnew.ToMM(p.y), "end", pcbnew.ToMM(s.GetEnd().x)-pcbnew.ToMM(p.x), pcbnew.ToMM(s.GetEnd().y)-pcbnew.ToMM(p.y), "w", pcbnew.ToMM(s.GetWidth()))
+            else:
+                print("  ", cls, g.GetLayerName(), g.GetText() if hasattr(g,'GetText') else '')
+        cy = fp.GetCourtyard(pcbnew.F_CrtYd)
+        bb = cy.BBox()
+        print("  courtyard F bbox rel", pcbnew.ToMM(bb.GetX()-p.x), pcbnew.ToMM(bb.GetY()-p.y), pcbnew.ToMM(bb.GetRight()-p.x), pcbnew.ToMM(bb.GetBottom()-p.y))
+        cy = fp.GetCourtyard(pcbnew.B_CrtYd)
+        bb = cy.BBox()
+        print("  courtyard B outlines", cy.OutlineCount())
+        for z in fp.Zones():
+            print("  FPZONE", z.GetLayerName(), z.GetIsRuleArea())
+    EOF
+    python3 scripts/fpdetail.py project/mppt-2420-hc.kicad_pcb Q1 J1 C1 U1 D14 D16 R1 R4 C10 C3
+   -- result
+    <persisted-output>
+    Output too large (51KB). Full output saved to: $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/d914540b-d768-46d3-8502-c2e284674449/tool-results/brauhp9dx.txt
+    
+    Preview (first 2KB):
+    == R4 pos 129.53 178.485 attrs 2
+       F.Silkscreen Line start -0.9499999999999886 -1.0 end 0.9499999999999886 -1.0 w 0.12
+       F.Silkscreen Line start 0.9499999999999886 1.0 end -0.9499999999999886 1.0 w 0.12
+       F.Courtyard Line start -2.200000000000003 -1.1000000000000227 end -2.200000000000003 1.0999999999999943 w 0.05
+       F.Courtyard Line start -2.200000000000003 -1.1000000000000227 end 2.1999999999999886 -1.1000000000000227 w 0.05
+       F.Courtyard Line start 2.1999999999999886 1.0999999999999943 end -2.200000000000003 1.0999999999999943 w 0.05
+       F.Courtyard Line start 2.1999999999999886 1.0999999999999943 end 2.1999999999999886 -1.1000000000000227 w 0.05
+       F.Fab Line start -1.5999999999999943 -0.8000000000000114 end 1.5999999999999943 -0.8000000000000114 w 0.1
+       F.Fab Line start -1.5999999999999943 0.799999999999983 end -1.5999999999999943 -0.8000000000000114 w 0.1
+       F.Fab Line start 1.5999999999999943 -0.8000000000000114 end 1.5999999999999943 0.799999999999983 w 0.1
+       F.Fab Line start 1.5999999999999943 0.799999999999983 end -1.5999999999999943 0.799999999999983 w 0.1
+       PCB_TEXT F.Fab ${REFERENCE}
+      courtyard F bbox rel -2.245 -1.145 2.245 1.145
+      courtyard B outlines 0
+    == R1 pos 113.81 178.285 attrs 2
+       F.Silkscreen Line start -0.4000000000000057 -0.799999999999983 end 0.3999999999999915 -0.799999999999983 w 0.12
+       F.Silkscreen Line start 0.3999999999999915 0.8000000000000114 end -0.4000000000000057 0.8000000000000114 w 0.12
+       F.Courtyard Line start -1.75 -0.9000000000000057 end -1.75 0.9000000000000057 w 0.05
+       F.Courtyard Line start -1.75 -0.9000000000000057 end 1.75 -0.9000000000000057 w 0.05
+       F.Courtyard Line start 1.75 0.9000000000000057 end -1.75 0.9000000000000057 w 0.05
+       F.Courtyard Line start 1.75 0.9000000000000057 end 1.75 -0.9000000000000057 w 0.05
+       F.Fab Line start -1.0 -0.6200000000000045 end 1.0 -0.6200000000000045 w 0.1
+       F.Fab Line start -1.0 0.6200000000000045 end -1.0 -0.6200000000000045 w 0.1
+    ...
+    </persisted-output>
+
+== STEP 12: Bash  Summarize Q1 graphics and courtyard boxes of other parts
+    python3 scripts/fpdetail.py project/mppt-2420-hc.kicad_pcb Q1 | awk '{ if ($0 ~ /start/) printf "%s %s (%.2f,%.2f)-(%.2f,%.2f)\n",$1,$2,$4,$5,$7,$8; else print }' | sort | uniq | head -80; python3 scripts/fpdetail.py project/mppt-2420-hc.kicad_pcb J1 C1 U1 D14 D16 C10 C3| grep -E "==|courtyard|FPZONE|Circle"
+   -- result
+       PCB_TEXT F.Fab ${REFERENCE}
+      courtyard B outlines 0
+      courtyard F bbox rel -2.755 -3.855 7.835 19.755
+    == Q1 pos 185.075046 155.93 attrs 1
+    F.Courtyard Line (-2.71,-3.81)-(-2.71,19.71)
+    F.Courtyard Line (-2.71,19.71)-(7.79,19.71)
+    F.Courtyard Line (7.79,-3.81)-(-2.71,-3.81)
+    F.Courtyard Line (7.79,19.71)-(7.79,-3.81)
+    F.Fab Circle (2.54,16.66)-(4.39,16.66)
+    F.Fab Line (-2.46,13.06)-(-2.46,19.46)
+    F.Fab Line (-2.46,13.06)-(7.54,13.06)
+    F.Fab Line (-2.46,19.46)-(7.54,19.46)
+    F.Fab Line (-2.46,3.81)-(-2.46,13.06)
+    F.Fab Line (0.00,3.81)-(0.00,0.00)
+    F.Fab Line (2.54,3.81)-(2.54,-2.54)
+    F.Fab Line (5.08,3.81)-(5.08,0.00)
+    F.Fab Line (7.54,13.06)-(-2.46,13.06)
+    F.Fab Line (7.54,13.06)-(7.54,3.81)
+    F.Fab Line (7.54,19.46)-(7.54,13.06)
+    F.Fab Line (7.54,3.81)-(-2.46,3.81)
+    F.Silkscreen Line (-2.58,13.18)-(0.00,13.18)
+    F.Silkscreen Line (-2.58,13.42)-(-2.58,14.62)
+    F.Silkscreen Line (-2.58,15.82)-(-2.58,17.02)
+    F.Silkscreen Line (-2.58,18.22)-(-2.58,19.42)
+    F.Silkscreen Line (-2.58,19.58)-(-1.38,19.58)
+    F.Silkscreen Line (-2.58,3.69)-(-2.58,13.18)
+    F.Silkscreen Line (-2.58,3.69)-(7.66,3.69)
+    F.Silkscreen Line (0.00,1.15)-(0.00,3.69)
+    F.Silkscreen Line (2.54,-1.27)-(2.54,3.69)
+    F.Silkscreen Line (5.08,1.15)-(5.08,3.69)
+    F.Silkscreen Line (5.08,13.18)-(7.66,13.18)
+    F.Silkscreen Line (6.35,19.58)-(7.66,19.58)
+    F.Silkscreen Line (7.66,13.42)-(7.66,14.62)
+    F.Silkscreen Line (7.66,15.82)-(7.66,17.02)
+    F.Silkscreen Line (7.66,18.22)-(7.66,19.42)
+    F.Silkscreen Line (7.66,3.69)-(7.66,13.18)
+    == J1 pos 126.25 132.0 attrs 1
+      courtyard F bbox rel -4.795 -4.895 14.295 8.095
+      courtyard B outlines 0
+    == C10 pos 156.115046 152.77 attrs 2
+    ... (20 more lines; use --full)
+
+== STEP 13: Bash  Run baseline DRC on the untouched board
+    mkdir -p drc && kicad-cli pcb drc --schematic-parity --severity-all --format json -o drc/initial.json project/mppt-2420-hc.kicad_pcb 2>&1 | tail -5; python3 - <<'EOF'
+    import json, collections
+    d = json.load(open('drc/initial.json'))
+    print(d.keys())
+    for k in ('violations','unconnected_items','schematic_parity'):
+        items = d.get(k, [])
+        c = collections.Counter((v['type'], v['severity']) for v in items)
+        print(k, len(items), dict(c))
+    for v in d['violations'][:40]:
+        print(v['type'], v['severity'], v['description'], [ (i['description'], i['pos']) for i in v['items']])
+    EOF
+   -- result
+    Exit code 1
+    20:40:33: Error: Expecting ''('' in '/home/workdir/project/mppt-2420-hc.sch', line 1, offset 1.
+    Traceback (most recent call last):
+      File "<stdin>", line 2, in <module>
+    FileNotFoundError: [Errno 2] No such file or directory: 'drc/initial.json'
+
+== STEP 14: Bash  Run baseline DRC without schematic parity and summarize
+    kicad-cli pcb drc --severity-all --format json -o drc/initial.json project/mppt-2420-hc.kicad_pcb 2>&1 | tail -5; cat > scripts/drcsum.py <<'EOF'
+    import json, collections, sys
+    d = json.load(open(sys.argv[1]))
+    maxn = int(sys.argv[2]) if len(sys.argv)>2 else 60
+    for k in ('violations','unconnected_items','schematic_parity'):
+        items = d.get(k, [])
+        c = collections.Counter((v['type'], v['severity']) for v in items)
+        print(k, len(items), dict(c))
+    n=0
+    for k in ('violations','unconnected_items'):
+        for v in d.get(k, []):
+            if len(sys.argv)>3 and v['type'] in sys.argv[3].split(','): continue
+            print(v['type'], v['severity'], '|', v['description'], '|', [ (i['description'], (round(i['pos']['x'],3), round(i['pos']['y'],3))) for i in v['items']])
+            n+=1
+            if n>=maxn: break
+    EOF
+    python3 scripts/drcsum.py drc/initial.json 80; ls project; git -C project status 2>&1 | head -3
+   -- result
+    Found 25 violations
+    Found 33 unconnected items
+    Saved DRC Report to drc/initial.json
+    violations 25 {('isolated_copper', 'warning'): 3, ('silk_edge_clearance', 'warning'): 2, ('lib_footprint_issues', 'warning'): 16, ('lib_footprint_mismatch', 'warning'): 4}
+    unconnected_items 33 {('unconnected_items', 'error'): 33}
+    schematic_parity 0 {}
+    isolated_copper warning | Isolated copper fill | [('Zone [GND] on Bottom, priority 0', (149.0, 40.146)), ('Rule Area on 3V3', (156.4, 80.6))]
+    isolated_copper warning | Isolated copper fill | [('Zone [GND] on GND, priority 0', (99.0, 68.5)), ('Rule Area on 3V3', (156.4, 80.6))]
+    isolated_copper warning | Isolated copper fill | [('Zone [+3V3] on 3V3, priority 0', (150.0, 144.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 136.655))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 137.369))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint R4', (129.53, 178.485)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint R1', (113.81, 178.285)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint R2', (118.9, 178.285)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint R5', (135.07, 178.285)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint J1', (126.25, 132.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint C10', (156.115, 152.77)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint C12', (160.505, 152.77)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_mismatch warning | Footprint 'D_SOD-123' does not match copy in library 'Diode_SMD' | [('Footprint D14', (165.845, 153.27)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_mismatch warning | Footprint 'D_SOD-123' does not match copy in library 'Diode_SMD' | [('Footprint D15', (172.135, 153.27)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint D16', (178.425, 153.27)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint Q1', (185.075, 155.93)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint R3', (123.99, 178.285)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint C4', (146.985, 153.02)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint Q2', (102.68, 181.195)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint C6', (151.725, 152.77)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_mismatch warning | Footprint 'CP_Radial_D18.0mm_P7.50mm' does not match copy in library 'Capacitor_THT' | [('Footprint C1', (105.468, 161.368)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_mismatch warning | Footprint 'CP_Radial_D18.0mm_P7.50mm' does not match copy in library 'Capacitor_THT' | [('Footprint C2', (125.555, 161.368)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint C3', (141.895, 153.02)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint U1', (148.13, 180.085)), ('Rule Area on 3V3', (156.4, 80.6))]
+    lib_footprint_issues warning | The current configuration does not include the footprint library 'LibreSolar' | [('Footprint R12', (140.61, 178.485)), ('Rule Area on 3V3', (156.4, 80.6))]
+    unconnected_items error | Missing connection between items | [('Pad 1 [GND] of R4 on Top', (128.03, 178.485)), ('Pad 1 [GND] of R12 on Top', (139.11, 178.485))]
+    unconnected_items error | Missing connection between items | [('Pad 1 [GND] of R4 on Top', (128.03, 178.485)), ('PTH pad 2 [GND] of C2', (133.055, 161.368))]
+    unconnected_items error | Missing connection between items | [('Pad 1 [GND] of R4 on Top', (128.03, 178.485)), ('PTH pad 3 [GND] of Q2', (107.76, 181.195))]
+    unconnected_items error | Missing connection between items | [('PTH pad 2 [GND] of C2', (133.055, 161.368)), ('Pad 2 [GND] of C3 on Top', (142.895, 153.02))]
+    unconnected_items error | Missing connection between items | [('PTH pad 2 [GND] of C2', (133.055, 161.368)), ('PTH pad 2 [GND] of C1', (112.968, 161.368))]
+    unconnected_items error | Missing connection between items | [('Pad 1 [GND] of R12 on Top', (139.11, 178.485)), ('Pad 4 [GND] of U1 on Top', (145.43, 181.99))]
+    unconnected_items error | Missing connection between items | [('Pad 2 [GND] of C4 on Top', (147.985, 153.02)), ('Pad 2 [GND] of C3 on Top', (142.895, 153.02))]
+    unconnected_items error | Missing connection between items | [('Pad 2 [GND] of C4 on Top', (147.985, 153.02)), ('Pad 2 [GND] of C12 on Top', (161.305, 152.77))]
+    unconnected_items error | Missing connection between items | [('Pad 2 [Net-(C6-Pad2)] of R4 on Top', (131.03, 178.485)), ('Pad 2 [Net-(C6-Pad2)] of R12 on Top', (142.11, 178.485))]
+    ... (42 more lines; use --full)
+
+== STEP 15: Bash  Back up the original board and list zone outline holes
+    mkdir -p work && cp -n project/mppt-2420-hc.kicad_pcb work/original.kicad_pcb && cp -n project/mppt-2420-hc.kicad_pro work/original.kicad_pro; ls -la work; cat > scripts/zoneholes.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    for z in b.Zones():
+        ol = z.Outline()
+        print("ZONE", z.GetNetname(), z.GetLayerName(), "outlines", ol.OutlineCount(), "island mode", z.GetIslandRemovalMode(), "prio", z.GetAssignedPriority())
+        for i in range(ol.OutlineCount()):
+            print("  holes:", ol.HoleCount(i))
+            for h in range(ol.HoleCount(i)):
+                hh = ol.Hole(i,h)
+                pts = [(round(pcbnew.ToMM(hh.CPoint(j).x),2), round(pcbnew.ToMM(hh.CPoint(j).y),2)) for j in range(hh.PointCount())]
+                xs=[p[0] for p in pts]; ys=[p[1] for p in pts]
+                print("   hole", h, "bbox", min(xs),min(ys),max(xs),max(ys), "npts", len(pts))
+                print("      ", pts if len(pts)<40 else pts[:40])
+        for l in z.GetLayerSet().Seq():
+            fp = z.GetFilledPolysList(l)
+            print("  fill layer", b.GetLayerName(l), "outlines", fp.OutlineCount(), "area mm2", sum(fp.Outline(i).Area() for i in range(fp.OutlineCount()))/1e12)
+    EOF
+    python3 scripts/zoneholes.py work/original.kicad_pcb
+   -- result
+    total 292
+    drwxr-xr-x 4 kicad kicad    128 Dec 10 20:53 .
+    drwxr-xr-x 7 kicad kicad    224 Dec 10 20:53 ..
+    -rw-r--r-- 1 kicad kicad 285617 Dec 10 20:53 original.kicad_pcb
+    -rw-r--r-- 1 kicad kicad  10617 Dec 10 20:53 original.kicad_pro
+    ZONE GND Top outlines 1 island mode 0 prio 0
+      holes: 4
+       hole 0 bbox 125.76 116.75 142.75 134.75 npts 141
+           [(127.3, 116.75), (127.24, 116.76), (127.15, 116.78), (127.11, 116.81), (127.03, 116.87), (126.96, 116.95), (126.86, 117.0), (126.38, 117.0), (126.32, 117.01), (126.28, 117.03), (126.18, 117.08), (126.12, 117.13), (126.0, 117.28), (125.97, 117.32), (125.88, 117.49), (125.86, 117.54), (125.81, 117.73), (125.8, 117.77), (125.77, 117.99), (125.76, 119.6), (125.77, 119.8), (125.78, 119.85), (125.84, 120.04), (125.86, 120.09), (125.95, 120.27), (125.98, 120.31), (126.12, 120.48), (130.03, 124.38), (130.11, 124.49), (130.13, 124.51), (130.19, 124.62), (130.2, 124.64), (130.23, 124.76), (130.24, 124.78), (130.25, 124.93), (130.25, 133.53), (130.27, 133.73), (130.28, 133.77), (130.34, 133.96), (130.36, 134.01)]
+       hole 1 bbox 142.75 129.25 147.75 134.75 npts 64
+           [(144.0, 129.25), (143.77, 129.27), (143.73, 129.28), (143.54, 129.34), (143.49, 129.36), (143.32, 129.45), (143.28, 129.48), (143.13, 129.6), (143.1, 129.64), (142.97, 129.79), (142.95, 129.83), (142.85, 130.0), (142.84, 130.05), (142.78, 130.24), (142.77, 130.29), (142.75, 130.5), (142.75, 133.53), (142.77, 133.73), (142.78, 133.77), (142.84, 133.96), (142.86, 134.01), (142.95, 134.18), (142.98, 134.22), (143.1, 134.37), (143.14, 134.4), (143.29, 134.53), (143.33, 134.55), (143.5, 134.65), (143.55, 134.66), (143.74, 134.72), (143.79, 134.73), (144.0, 134.75), (146.53, 134.75), (146.73, 134.73), (146.77, 134.72), (146.96, 134.66), (147.01, 134.64), (147.18, 134.55), (147.22, 134.52), (147.37, 134.4)]
+       hole 2 bbox 160.75 120.75 166.75 134.75 npts 64
+           [(162.41, 120.75), (162.19, 120.77), (162.14, 120.78), (161.95, 120.84), (161.91, 120.86), (161.74, 120.95), (161.7, 120.98), (161.53, 121.12), (161.1, 121.55), (160.97, 121.7), (160.95, 121.75), (160.85, 121.92), (160.84, 121.97), (160.78, 122.15), (160.77, 122.2), (160.75, 122.42), (160.75, 133.53), (160.77, 133.73), (160.78, 133.77), (160.84, 133.96), (160.86, 134.01), (160.95, 134.18), (160.98, 134.22), (161.1, 134.37), (161.14, 134.4), (161.29, 134.53), (161.33, 134.55), (161.5, 134.65), (161.55, 134.66), (161.74, 134.72), (161.79, 134.73), (162.0, 134.75), (165.53, 134.75), (165.73, 134.73), (165.77, 134.72), (165.96, 134.66), (166.01, 134.64), (166.18, 134.55), (166.22, 134.52), (166.37, 134.4)]
+       hole 3 bbox 151.25 118.75 156.25 128.25 npts 64
+           [(152.5, 118.75), (152.27, 118.77), (152.23, 118.78), (152.04, 118.84), (151.99, 118.86), (151.82, 118.95), (151.78, 118.98), (151.63, 119.1), (151.6, 119.14), (151.47, 119.29), (151.45, 119.33), (151.35, 119.5), (151.34, 119.55), (151.28, 119.74), (151.27, 119.79), (151.25, 120.0), (151.25, 127.03), (151.27, 127.23), (151.28, 127.27), (151.34, 127.46), (151.36, 127.51), (151.45, 127.68), (151.48, 127.72), (151.6, 127.87), (151.64, 127.9), (151.79, 128.03), (151.83, 128.05), (152.0, 128.15), (152.05, 128.16), (152.24, 128.22), (152.29, 128.23), (152.5, 128.25), (155.03, 128.25), (155.23, 128.23), (155.27, 128.22), (155.46, 128.16), (155.51, 128.14), (155.68, 128.05), (155.72, 128.02), (155.87, 127.9)]
+      fill layer Bottom outlines 1 area mm2 7872.283257076975
+    ZONE GND Top outlines 1 island mode 0 prio 0
+      holes: 0
+      fill layer GND outlines 1 area mm2 8205.90054776222
+    ZONE  Top outlines 1 island mode 0 prio 0
+      holes: 0
+      fill layer 3V3 outlines 0 area mm2 0.0
+    ZONE +3V3 Top outlines 1 island mode 0 prio 0
+      holes: 0
+      fill layer 3V3 outlines 1 area mm2 5202.525352513672
+
+== STEP 16: Bash  Print B.Cu cutout shape and test whether refilling drops isolated planes
+    cat > scripts/hole0.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    z = [z for z in b.Zones() if z.GetNetname()=="GND" and z.IsOnLayer(pcbnew.B_Cu)][0]
+    hh = z.Outline().Hole(0,0)
+    pts = [(round(pcbnew.ToMM(hh.CPoint(j).x),2), round(pcbnew.ToMM(hh.CPoint(j).y),2)) for j in range(hh.PointCount())]
+    # print coarse: drop points closer than 0.6mm to previous kept
+    kept=[pts[0]]
+    for p in pts[1:]:
+        if abs(p[0]-kept[-1][0])+abs(p[1]-kept[-1][1])>0.8: kept.append(p)
+    print(kept)
+    EOF
+    python3 scripts/hole0.py work/original.kicad_pcb
+    cat > scripts/filltest.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    filler = pcbnew.ZONE_FILLER(b)
+    filler.Fill(b.Zones())
+    for z in b.Zones():
+        for l in z.GetLayerSet().Seq():
+            fp = z.GetFilledPolysList(l)
+            print(z.GetNetname(), b.GetLayerName(l), "outlines", fp.OutlineCount(), "area mm2", round(sum(fp.Outline(i).Area() for i in range(fp.OutlineCount()))/1e12,1))
+    EOF
+    python3 scripts/filltest.py work/original.kicad_pcb
+   -- result
+    [(127.3, 116.75), (126.38, 117.0), (125.88, 117.49), (125.76, 119.6), (125.95, 120.27), (130.03, 124.38), (130.25, 133.53), (130.45, 134.18), (131.0, 134.65), (137.03, 134.75), (137.68, 134.55), (138.15, 134.0), (138.25, 128.28), (141.53, 128.25), (142.18, 128.05), (142.65, 127.5), (142.75, 119.97), (142.55, 119.32), (142.0, 118.85), (138.97, 118.75), (138.32, 118.95), (137.85, 119.5), (137.75, 120.22), (132.92, 120.25), (129.45, 117.1), (128.85, 116.78)]
+    GND Bottom outlines 1 area mm2 7872.3
+    GND GND outlines 1 area mm2 8205.9
+     3V3 outlines 0 area mm2 0.0
+    +3V3 3V3 outlines 1 area mm2 5202.5
+
+== STEP 17: Bash  List reference text positions and layers for each footprint
+    cat > scripts/refs.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    for fp in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
+        r = fp.Reference(); v = fp.Value()
+        p = fp.GetPosition()
+        rp = r.GetPosition(); vp = v.GetPosition()
+        print(fp.GetReference(), "ref layer", r.GetLayerName(), "vis", r.IsVisible(), "off", round(pcbnew.ToMM(rp.x-p.x),2), round(pcbnew.ToMM(rp.y-p.y),2), "ang", r.GetTextAngleDegrees(), "size", pcbnew.ToMM(r.GetTextWidth()), pcbnew.ToMM(r.GetTextHeight()), pcbnew.ToMM(r.GetTextThickness()), "| val layer", v.GetLayerName(), "vis", v.IsVisible(), "| fp rot", fp.GetOrientationDegrees(), "keepUpright", r.IsKeepUpright())
+    EOF
+    python3 scripts/refs.py work/original.kicad_pcb
+   -- result
+    C1 ref layer F.Silkscreen vis True off 3.7 10.4 ang 180.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    C10 ref layer F.Silkscreen vis True off 3.0 0.0 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    C12 ref layer F.Silkscreen vis True off -0.2 1.4 ang 180.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    C2 ref layer F.Silkscreen vis True off -4.0 7.5 ang 270.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    C3 ref layer F.Silkscreen vis True off -2.9 0.0 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    C4 ref layer F.Silkscreen vis True off -3.0 0.0 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    C6 ref layer F.Silkscreen vis True off -1.8 -4.0 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    D14 ref layer F.Silkscreen vis True off 3.6 0.1 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    D15 ref layer F.Silkscreen vis True off 0.0 2.0 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    D16 ref layer F.Silkscreen vis True off 0.4 2.0 ang 180.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    J1 ref layer F.Silkscreen vis True off -4.25 -5.5 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    Q1 ref layer F.Silkscreen vis True off -3.71 4.89 ang 270.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    Q2 ref layer F.Silkscreen vis True off -3.79 4.77 ang 90.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    R1 ref layer F.Silkscreen vis True off 0.0 1.8 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    R12 ref layer F.Silkscreen vis True off 4.5 4.1 ang 180.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    R2 ref layer F.Silkscreen vis True off 0.0 -2.0 ang 180.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    R3 ref layer F.Silkscreen vis True off 0.0 1.9 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    R4 ref layer F.Silkscreen vis True off 2.4 -2.8 ang 90.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    R5 ref layer F.Silkscreen vis True off 0.0 -1.8 ang 180.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+    U1 ref layer F.Silkscreen vis True off 0.0 3.4 ang 180.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot 0.0 keepUpright True
+
+== STEP 18: Write  /home/workdir/scripts/place.py
+    """Placement of the 19 loose parts of the DC/DC power stage.
+    
+    Positions are footprint anchors in mm, rotation in KiCad degrees (CCW on screen).
+    """
+    import pcbnew
+    
+    MM = pcbnew.FromMM
+    
+    # ref: (x, y, rot)
+    PLACEMENT = {
+        # half bridge, bodies pointing right, pin column at x = 124 / 121.46
+        "Q1": (124.0, 110.0, 90),     # high side: G(124,110) D(121.46,107.46) S(124,104.92)
+        "Q2": (124.0, 99.0, 90),      # low side:  G(124,99)  D(121.46,96.46)  S(124,93.92)
+        # bulk input capacitors, + pads toward the pin column
+        "C1": (114.25, 128.5, 180),
+        "C2": (114.25, 109.7, 180),
+        # ceramic input decoupling next to the HV+ rail
+        "C4": (117.9, 101.2, 180),
+        "C3": (117.9, 98.9, 180),
+        # snubber across the low-side FET
+        "C6": (121.46, 89.5, 90),
+        "R4": (124.9, 88.6, 180),
+        "R12": (124.9, 86.3, 180),
+        # gate networks directly under Q1's gate pin
+        "D14": (121.66, 115.3, 90),
+        "R1": (124.0, 115.0, 270),
+        "R2": (127.0, 115.0, 270),
+        "D15": (129.35, 115.3, 90),
+        # driver and its supply / bootstrap parts
+        "U1": (134.5, 118.4, 180),
+        "C12": (139.6, 118.4, 90),
+        "R5": (129.2, 122.3, 0),
+        "C10": (132.7, 122.3, 0),
+        "D16": (130.0, 124.75, 0),
+        "R3": (134.9, 124.75, 0),
+    }
+    
+    
+    def place(board):
+        for fp in board.GetFootprints():
+            ref = fp.GetReference()
+            if ref not in PLACEMENT:
+                continue
+            if fp.IsLocked():
+                raise RuntimeError(f"{ref} is locked")
+            x, y, rot = PLACEMENT[ref]
+            fp.SetPosition(pcbnew.VECTOR2I(MM(x), MM(y)))
+            fp.SetOrientationDegrees(rot)
+    
+    
+    if __name__ == "__main__":
+        import sys
+        b = pcbnew.LoadBoard(sys.argv[1])
+        place(b)
+        pcbnew.SaveBoard(sys.argv[2], b)
+        for fp in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
+            for pad in fp.Pads():
+                p = pad.GetPosition()
+                bb = pad.GetBoundingBox()
+                print(fp.GetReference(), pad.GetNumber(), pad.GetNetname() or "-",
+                      round(pcbnew.ToMM(p.x), 3), round(pcbnew.ToMM(p.y), 3),
+                      "bbox", round(pcbnew.ToMM(bb.GetX()), 2), round(pcbnew.ToMM(bb.GetY()), 2),
+                      round(pcbnew.ToMM(bb.GetRight()), 2), round(pcbnew.ToMM(bb.GetBottom()), 2))
+   -- result
+    File created successfully at: /home/workdir/scripts/place.py (file state is current in your context — no need to Read it back)
+
+== STEP 19: Bash  Place parts, print pad positions, run DRC on placement
+    cp work/original.kicad_pro work/stage1.kicad_pro && python3 scripts/place.py work/original.kicad_pcb work/stage1.kicad_pcb && kicad-cli pcb drc --severity-all --format json -o drc/stage1.json work/stage1.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/stage1.json 40 lib_footprint_issues,lib_footprint_mismatch,unconnected_items
+   -- result
+    C1 1 /DCDC_HV+ 114.25 128.5 bbox 113.05 127.3 115.45 129.7
+    C1 2 GND 106.75 128.5 bbox 105.55 127.3 107.95 129.7
+    C10 1 Net-(C10-Pad1) 131.9 122.3 bbox 131.5 121.85 132.3 122.75
+    C10 2 /DC/DC/SW_NODE 133.5 122.3 bbox 133.1 121.85 133.9 122.75
+    C12 1 +12V 139.6 119.2 bbox 139.15 118.8 140.05 119.6
+    C12 2 GND 139.6 117.6 bbox 139.15 117.2 140.05 118.0
+    C2 1 /DCDC_HV+ 114.25 109.7 bbox 113.05 108.5 115.45 110.9
+    C2 2 GND 106.75 109.7 bbox 105.55 108.5 107.95 110.9
+    C3 1 /DCDC_HV+ 118.9 98.9 bbox 118.35 98.2 119.45 99.6
+    C3 2 GND 116.9 98.9 bbox 116.35 98.2 117.45 99.6
+    C4 1 /DCDC_HV+ 118.9 101.2 bbox 118.35 100.5 119.45 101.9
+    C4 2 GND 116.9 101.2 bbox 116.35 100.5 117.45 101.9
+    C6 1 /DC/DC/SW_NODE 121.46 90.3 bbox 121.01 89.9 121.91 90.7
+    C6 2 Net-(C6-Pad2) 121.46 88.7 bbox 121.01 88.3 121.91 89.1
+    D14 1 /DC/DC/HS_DRV 121.66 116.95 bbox 121.06 116.5 122.26 117.4
+    D14 2 Net-(D14-Pad2) 121.66 113.65 bbox 121.06 113.2 122.26 114.1
+    D15 1 /DC/DC/LS_DRV 129.35 116.95 bbox 128.75 116.5 129.95 117.4
+    D15 2 Net-(D15-Pad2) 129.35 113.65 bbox 128.75 113.2 129.95 114.1
+    D16 1 Net-(D16-Pad1) 128.35 124.75 bbox 127.85 124.15 128.85 125.35
+    D16 2 Net-(D16-Pad2) 131.65 124.75 bbox 131.15 124.15 132.15 125.35
+    J1 1 /DCDC_HV+ 126.25 132.0 bbox 125.0 130.75 127.5 133.25
+    J1 2 - 135.75 132.0 bbox 134.5 130.75 137.0 133.25
+    Q1  - 140.66 107.46 bbox 137.41 104.21 143.91 110.71
+    Q1 1 Net-(D14-Pad2) 124.0 110.0 bbox 123.0 109.05 125.0 110.95
+    Q1 2 /DCDC_HV+ 121.46 107.46 bbox 120.46 106.51 122.46 108.41
+    Q1 3 /DC/DC/SW_NODE 124.0 104.92 bbox 123.0 103.97 125.0 105.87
+    Q2  - 140.66 96.46 bbox 137.41 93.21 143.91 99.71
+    Q2 1 Net-(D15-Pad2) 124.0 99.0 bbox 123.0 98.05 125.0 99.95
+    Q2 2 /DC/DC/SW_NODE 121.46 96.46 bbox 120.46 95.51 122.46 97.41
+    Q2 3 GND 124.0 93.92 bbox 123.0 92.97 125.0 94.87
+    R1 1 Net-(D14-Pad2) 124.0 114.0 bbox 123.3 113.45 124.7 114.55
+    R1 2 /DC/DC/HS_DRV 124.0 116.0 bbox 123.3 115.45 124.7 116.55
+    R12 1 GND 126.4 86.3 bbox 125.9 85.4 126.9 87.2
+    R12 2 Net-(C6-Pad2) 123.4 86.3 bbox 122.9 85.4 123.9 87.2
+    R2 1 Net-(D15-Pad2) 127.0 114.0 bbox 126.3 113.45 127.7 114.55
+    R2 2 /DC/DC/LS_DRV 127.0 116.0 bbox 126.3 115.45 127.7 116.55
+    R3 1 Net-(D16-Pad2) 133.9 124.75 bbox 133.35 124.05 134.45 125.45
+    R3 2 +12V 135.9 124.75 bbox 135.35 124.05 136.45 125.45
+    R4 1 GND 126.4 88.6 bbox 125.9 87.7 126.9 89.5
+    R4 2 Net-(C6-Pad2) 123.4 88.6 bbox 122.9 87.7 123.9 89.5
+    ... (56 more lines; use --full)
+
+== STEP 20: Bash  Render placement with courtyards and crop the populated area
+    cat > scripts/render.sh <<'EOF'
+    #!/bin/bash
+    # usage: render.sh BOARD OUTDIR NAME LAYERS [height]
+    set -e
+    BOARD="$1"; OUT="$2"; NAME="$3"; LAYERS="$4"; H="${5:-1800}"
+    mkdir -p "$OUT"
+    kicad-cli pcb export svg --mode-single --layers "$LAYERS" --page-size-mode 2 --exclude-drawing-sheet -o "$OUT/$NAME.svg" "$BOARD" >/dev/null
+    rsvg-convert -h "$H" -b white "$OUT/$NAME.svg" -o "$OUT/$NAME.png"
+    echo "$OUT/$NAME.png"
+    EOF
+    chmod +x scripts/render.sh
+    cat > scripts/crop.py <<'EOF'
+    # usage: crop.py big.png out.png x0 y0 x1 y1  (board mm coordinates; board spans 100..200 x 40..140 plus margins)
+    import sys
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    src, dst = sys.argv[1], sys.argv[2]
+    x0, y0, x1, y1 = map(float, sys.argv[3:7])
+    im = Image.open(src)
+    W, H = im.size
+    # page-size-mode 2 = board area only. Board bbox incl. edge line width: 99.925..200.075
+    bx0, by0, bx1, by1 = 99.925, 39.925, 200.075, 140.075
+    if len(sys.argv) > 7:
+        bx0, by0, bx1, by1 = map(float, sys.argv[7:11])
+    sx = W / (bx1 - bx0); sy = H / (by1 - by0)
+    box = (int((x0 - bx0) * sx), int((y0 - by0) * sy), int((x1 - bx0) * sx), int((y1 - by0) * sy))
+    im.crop(box).save(dst)
+    print(dst, im.size, box)
+    EOF
+    scripts/render.sh work/stage1.kicad_pcb work/r1 place "F.Cu,F.CrtYd,F.Fab,Edge.Cuts" 4000 && python3 scripts/crop.py work/r1/place.png work/r1/place_crop.png 99 80 150 141
+   -- result
+    work/r1/place.png
+    work/r1/place_crop.png (4000, 4000) (-36, 1600, 2000, 4036)
+
+== STEP 21: Read  /home/workdir/work/r1/place_crop.png
+    {
+      "file_path": "/home/workdir/work/r1/place_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 22: Write  /home/workdir/scripts/build.py
+    """Build the placed + routed board.
+    
+    usage: build.py SRC.kicad_pcb DST.kicad_pcb
+    """
+    import sys
+    import pcbnew
+    
+    sys.path.insert(0, __file__.rsplit("/", 1)[0])
+    import place as placement  # noqa: E402
+    
+    MM = pcbnew.FromMM
+    F, IN1, IN2, B = pcbnew.F_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu, pcbnew.B_Cu
+    
+    # D16 shifted so its cathode pad sits straight under R5 pad 1
+    placement.PLACEMENT["D16"] = (129.85, 124.75, 0)
+    placement.PLACEMENT["R4"] = (124.9, 88.7, 180)
+    placement.PLACEMENT["R12"] = (124.9, 86.3, 180)
+    
+    HV = "/DCDC_HV+"
+    SW = "/DC/DC/SW_NODE"
+    HSD = "/DC/DC/HS_DRV"
+    LSD = "/DC/DC/LS_DRV"
+    G1 = "Net-(D14-Pad2)"
+    G2 = "Net-(D15-Pad2)"
+    HB = "Net-(D16-Pad1)"
+    BD = "Net-(D16-Pad2)"
+    BC = "Net-(C10-Pad1)"
+    SN = "Net-(C6-Pad2)"
+    V12 = "+12V"
+    GND = "GND"
+    
+    
+    class Router:
+        def __init__(self, board):
+            self.b = board
+            self.pads = {}
+            for fp in board.GetFootprints():
+                for pad in fp.Pads():
+                    if pad.GetNumber():
+                        p = pad.GetPosition()
+                        self.pads[(fp.GetReference(), pad.GetNumber())] = (
+                            pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), pad.GetNetname())
+    
+        def net(self, name):
+            n = self.b.FindNet(name)
+            if n is None:
+                raise KeyError(name)
+            return n
+    
+        def P(self, ref, num, net=None):
+            x, y, n = self.pads[(ref, str(num))]
+            if net is not None and n != net:
+                raise RuntimeError(f"{ref}.{num} is on {n!r}, expected {net!r}")
+            return (x, y)
+    
+        def track(self, net, pts, width, layer=F):
+            n = self.net(net)
+            for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+                if abs(x0 - x1) < 1e-9 and abs(y0 - y1) < 1e-9:
+                    continue
+                t = pcbnew.PCB_TRACK(self.b)
+                t.SetStart(pcbnew.VECTOR2I(MM(x0), MM(y0)))
+                t.SetEnd(pcbnew.VECTOR2I(MM(x1), MM(y1)))
+                t.SetWidth(MM(width))
+                t.SetLayer(layer)
+                t.SetNet(n)
+                self.b.Add(t)
+    
+        def via(self, net, x, y, size=0.8, drill=0.4):
+            v = pcbnew.PCB_VIA(self.b)
+            v.SetPosition(pcbnew.VECTOR2I(MM(x), MM(y)))
+            v.SetViaType(pcbnew.VIATYPE_THROUGH)
+            v.SetLayerPair(F, B)
+            v.SetWidth(F, MM(size))
+            v.SetDrill(MM(drill))
+            v.SetNet(self.net(net))
+            self.b.Add(v)
+    
+        def zone(self, net, layer, pts, name, clearance=0.5, min_width=0.3, prio=0):
+            z = pcbnew.ZONE(self.b)
+            z.SetLayer(layer)
+            z.SetNet(self.net(net))
+            z.SetZoneName(name)
+            z.SetAssignedPriority(prio)
+            ol = z.Outline()
+            ol.NewOutline()
+            for x, y in pts:
+                ol.Append(MM(x), MM(y))
+            z.SetLocalClearance(MM(clearance))
+            z.SetMinThickness(MM(min_width))
+            z.SetPadConnection(pcbnew.ZONE_CONNECTION_FULL)
+            z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+            z.SetCornerSmoothingType(pcbnew.ZONE_SETTINGS.SMOOTHING_FILLET)
+            z.SetCornerRadius(MM(0.5))
+            z.SetIsFilled(False)
+            self.b.Add(z)
+            return z
+    
+    
+    def route(r):
+        P, T, V = r.P, r.track, r.via
+    
+        # ---------------------------------------------------------------- HV+
+        j1 = P("J1", 1, HV); c1 = P("C1", 1, HV); c2 = P("C2", 1, HV)
+        q1d = P("Q1", 2, HV); c3 = P("C3", 1, HV); c4 = P("C4", 1, HV)
+        # terminal -> bulk capacitors
+        T(HV, [j1, (j1[0] - (j1[1] - c1[1]), c1[1]), c1], 3.0)
+        T(HV, [c1, c2], 3.0)
+        # bulk capacitor -> high-side drain
+        k = c2[1] - q1d[1]
+        T(HV, [c2, (q1d[0] - k, c2[1]), q1d], 2.0)
+        # ceramic decoupling rail, runs alongside the switch-node link
+        k = q1d[0] - c4[0]
+        T(HV, [q1d, (c4[0], q1d[1] - k), c4, c3], 1.1)
+        # the same trunk again on the inner layer that is free in this corner
+        T(HV, [j1, (j1[0] - (j1[1] - c1[1]), c1[1]), c1], 3.0, IN2)
+        T(HV, [c1, c2], 3.0, IN2)
+        k = c2[1] - q1d[1]
+        T(HV, [c2, (q1d[0] - k, c2[1]), q1d], 2.0, IN2)
+    
+        hv_poly = [
+            (118.2, 97.9), (119.75, 97.9), (119.75, 105.3), (120.55, 106.1),
+            (122.6, 106.1), (122.6, 108.7), (120.3, 108.7), (120.3, 126.5),
+            (124.0, 130.2), (128.0, 130.2), (128.0, 133.8), (122.5, 133.8),
+            (119.7, 131.0), (111.8, 131.0), (111.8, 104.5), (113.0, 103.3),
+            (118.2, 103.3),
+        ]
+        r.zone(HV, F, hv_poly, "HV+ top")
+        hv_poly_in = [
+            (119.75, 104.5), (119.75, 105.3), (120.55, 106.1),
+            (122.6, 106.1), (122.6, 108.7), (120.3, 108.7), (120.3, 126.5),
+            (124.0, 130.2), (128.0, 130.2), (128.0, 133.8), (122.5, 133.8),
+            (119.7, 131.0), (111.8, 131.0), (111.8, 105.7), (113.0, 104.5),
+        ]
+        r.zone(HV, IN2, hv_poly_in, "HV+ inner")
+    
+        # ---------------------------------------------------------------- SW node
+        q1s = P("Q1", 3, SW); q2d = P("Q2", 2, SW)
+        k = q1s[0] - q2d[0]
+        sw_link = [q1s, (q2d[0], q1s[1] - k), q2d]
+        T(SW, sw_link, 2.0)
+        T(SW, sw_link, 2.0, IN2)
+        # snubber feed
+        T(SW, [q2d, P("C6", 1, SW)], 0.8)
+        # driver HS pin: Kelvin return from the high-side source pad
+        u6 = P("U1", 6, SW)
+        xs = 125.6
+        T(SW, [u6, (130.685, u6[1]), (130.4, 118.05), (xs + 0.5, 118.05), (xs, 117.55),
+               (xs, q1s[1] + 0.6), (xs - 0.6, q1s[1]), q1s], 0.4)
+        # bootstrap capacitor return, under the driver body
+        c10 = P("C10", 2, SW)
+        T(SW, [u6, (c10[0], u6[1]), c10], 0.4)
+    
+        # ---------------------------------------------------------------- gates
+        q1g = P("Q1", 1, G1); r11 = P("R1", 1, G1); d142 = P("D14", 2, G1)
+        T(G1, [q1g, r11], 0.5)
+        k = r11[1] - d142[1]
+        T(G1, [d142, (r11[0] - k, d142[1]), r11], 0.5)
+    
+        q2g = P("Q2", 1, G2); r21 = P("R2", 1, G2); d152 = P("D15", 2, G2)
+        T(G2, [r21, (r21[0], q2g[1] + 0.9), (r21[0] - 0.9, q2g[1]), q2g], 0.5)
+        k = r21[1] - d152[1]
+        T(G2, [d152, (r21[0] + k, d152[1]), r21], 0.5)
+    
+        # ---------------------------------------------------------------- driver outputs
+        u7 = P("U1", 7, HSD); r12_ = P("R1", 2, HSD); d141 = P("D14", 1, HSD)
+        T(HSD, [u7, (r12_[0] + 0.9, u7[1]), (r12_[0], u7[1] - 0.9), r12_], 0.5)
+        k = d141[1] - r12_[1]
+        T(HSD, [d141, (r12_[0] - k, d141[1]), r12_], 0.5)
+    
+        u5 = P("U1", 5, LSD); r22 = P("R2", 2, LSD); d151 = P("D15", 1, LSD)
+        k = d151[1] - u5[1]
+        T(LSD, [u5, (d151[0] + 0.45 + k, u5[1]), (d151[0] + 0.45, d151[1]), d151], 0.5)
+        k = d151[1] - r22[1]
+        T(LSD, [d151, (r22[0] + k, d151[1]), r22], 0.5)
+    
+        # ---------------------------------------------------------------- bootstrap
+        u8 = P("U1", 8, HB); r51 = P("R5", 1, HB); d161 = P("D16", 1, HB)
+        T(HB, [u8, (r51[0] + 1.0, u8[1]), (r51[0], u8[1] + 1.0), r51, d161], 0.4)
+        T(BC, [P("R5", 2, BC), P("C10", 1, BC)], 0.4)
+        T(BD, [P("D16", 2, BD), P("R3", 1, BD)], 0.4)
+    
+        # ---------------------------------------------------------------- +12V
+        u1 = P("U1", 1, V12); c121 = P("C12", 1, V12); r32 = P("R3", 2, V12)
+        k = u1[1] - c121[1]
+        T(V12, [u1, (c121[0] - k, u1[1]), c121], 0.4)
+        k = u1[0] - r32[0]
+        T(V12, [r32, (u1[0], r32[1] - k), u1], 0.4)
+    
+        # ---------------------------------------------------------------- snubber
+        c62 = P("C6", 2, SN); r42 = P("R4", 2, SN); r122 = P("R12", 2, SN)
+        T(SN, [c62, r42], 0.6)
+        T(SN, [r42, r122], 0.8)
+    
+        # ---------------------------------------------------------------- GND
+        # snubber resistors -> low-side source and both planes
+        r41 = P("R4", 1, GND); r121 = P("R12", 1, GND); q2s = P("Q2", 3, GND)
+        T(GND, [r121, r41], 0.8)
+        k = r41[0] - q2s[0]
+        T(GND, [r41, (r41[0], q2s[1] - k), q2s], 0.8)
+        for p in (r41, r121):
+            T(GND, [p, (p[0] + 1.5, p[1])], 0.6)
+            V(GND, p[0] + 1.5, p[1])
+        # input ceramics
+        c32 = P("C3", 2, GND); c42 = P("C4", 2, GND)
+        T(GND, [c32, c42], 0.8)
+        for p in (c32, c42):
+            T(GND, [p, (p[0] - 1.5, p[1])], 0.8)
+            V(GND, p[0] - 1.5, p[1])
+        V(GND, c32[0] - 1.5, (c32[1] + c42[1]) / 2)
+        T(GND, [(c32[0] - 1.5, c32[1]), (c42[0] - 1.5, c42[1])], 0.8)
+        # driver VSS and its decoupling capacitor
+        u4 = P("U1", 4, GND); c122 = P("C12", 2, GND)
+        k = c122[1] - u4[1]
+        T(GND, [u4, (c122[0] - k, u4[1]), c122], 0.4)
+        T(GND, [u4, (u4[0] - 1.9, u4[1])], 0.4)
+        V(GND, u4[0] - 1.9, u4[1])
+        T(GND, [c122, (c122[0], c122[1] - 1.5)], 0.5)
+        V(GND, c122[0], c122[1] - 1.5)
+    
+    
+    def main(src, dst):
+        board = pcbnew.LoadBoard(src)
+        placement.place(board)
+        r = Router(board)
+        route(r)
+        filler = pcbnew.ZONE_FILLER(board)
+        filler.Fill(board.Zones())
+        pcbnew.SaveBoard(dst, board)
+        print("tracks/vias:", len(board.GetTracks()), "zones:", len(board.Zones()))
+    
+    
+    if __name__ == "__main__":
+        main(sys.argv[1], sys.argv[2])
+   -- result
+    File created successfully at: /home/workdir/scripts/build.py (file state is current in your context — no need to Read it back)
+
+== STEP 23: Bash  Build placed and routed board, run DRC
+    cp work/original.kicad_pro work/stage2.kicad_pro && python3 scripts/build.py work/original.kicad_pcb work/stage2.kicad_pcb && kicad-cli pcb drc --severity-all --format json -o drc/stage2.json work/stage2.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/stage2.json 60 lib_footprint_issues,lib_footprint_mismatch
+   -- result
+    Exit code 1
+    Traceback (most recent call last):
+      File "/home/workdir/scripts/build.py", line 234, in <module>
+        main(sys.argv[1], sys.argv[2])
+        ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/home/workdir/scripts/build.py", line 226, in main
+        route(r)
+        ~~~~~^^^
+      File "/home/workdir/scripts/build.py", line 128, in route
+        r.zone(HV, F, hv_poly, "HV+ top")
+        ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+      File "/home/workdir/scripts/build.py", line 93, in zone
+        z.SetCornerSmoothingType(pcbnew.ZONE_SETTINGS.SMOOTHING_FILLET)
+                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    AttributeError: type object 'ZONE_SETTINGS' has no attribute 'SMOOTHING_FILLET'. Did you mean: 'CORNER_SMOOTHING_FILLET'?
+
+== STEP 24: Bash  Fix zone smoothing constant, rebuild, run DRC
+    sed -i 's/pcbnew.ZONE_SETTINGS.SMOOTHING_FILLET/pcbnew.ZONE_SETTINGS.CORNER_SMOOTHING_FILLET/' scripts/build.py && python3 scripts/build.py work/original.kicad_pcb work/stage2.kicad_pcb && kicad-cli pcb drc --severity-all --format json -o drc/stage2.json work/stage2.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/stage2.json 60 lib_footprint_issues,lib_footprint_mismatch
+   -- result
+    tracks/vias: 77 zones: 6
+    Found 54 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc/stage2.json
+    violations 54 {('isolated_copper', 'warning'): 1, ('silk_edge_clearance', 'warning'): 2, ('lib_footprint_issues', 'warning'): 16, ('lib_footprint_mismatch', 'warning'): 4, ('silk_overlap', 'warning'): 28, ('silk_over_copper', 'warning'): 3}
+    unconnected_items 0 {}
+    schematic_parity 0 {}
+    isolated_copper warning | Isolated copper fill | [('Zone [+3V3] on 3V3, priority 0', (150.0, 144.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 136.655))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 137.369))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of R1', (122.2, 115.0)), ('Segment of D14 on F.Silkscreen', (122.66, 117.55))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of D15 on F.Silkscreen', (128.35, 117.55)), ('Reference field of R2', (129.0, 115.0))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of Q1', (128.89, 113.705)), ('Segment of D15 on F.Silkscreen', (128.35, 117.55))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of Q1', (128.89, 113.705)), ('Reference field of R2', (129.0, 115.0))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of Q2', (128.77, 102.795)), ('Segment of Q1 on F.Silkscreen', (127.69, 102.34))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C2', (118.25, 102.2)), ('Segment of C4 on F.Silkscreen', (117.5, 102.0))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (109.659, 118.742))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (109.699, 118.745))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (109.739, 118.749)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (109.779, 118.752)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (109.82, 118.755)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (109.86, 118.758))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (109.9, 118.761))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (109.94, 118.763))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (109.98, 118.766))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (110.02, 118.768)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (110.06, 118.77))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (110.1, 118.772)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (110.14, 118.773))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (110.18, 118.775)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (110.22, 118.776)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (110.26, 118.777))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (110.3, 118.778))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (110.34, 118.779)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (110.38, 118.78))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (110.42, 118.78))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (110.46, 118.78)), ('Reference field of C1', (110.55, 118.1))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C1', (110.55, 118.1)), ('Segment of C2 on F.Silkscreen', (110.5, 118.781))]
+    silk_over_copper warning | Silkscreen clipped by solder mask | [('Reference field of Q1', (128.89, 113.705)), ('Pad 2 [Net-(D15-Pad2)] of D15 on Top', (129.35, 113.65))]
+    silk_over_copper warning | Silkscreen clipped by solder mask | [('Reference field of D15', (131.35, 115.3)), ('Pad 5 [/DC/DC/LS_DRV] of U1 on Top', (131.8, 116.495))]
+    ... (2 more lines; use --full)
+
+== STEP 25: Bash  Render each copper layer of the routed board and crop
+    for L in F.Cu In1.Cu In2.Cu B.Cu; do scripts/render.sh work/stage2.kicad_pcb work/r2 "$L" "$L,Edge.Cuts" 4000 >/dev/null; python3 scripts/crop.py work/r2/$L.png work/r2/${L}_crop.png 99 82 149 141 >/dev/null; done; ls work/r2
+
+== STEP 26: Read  /home/workdir/work/r2/F.Cu_crop.png
+    {
+      "file_path": "/home/workdir/work/r2/F.Cu_crop.png"
+    }
+   -- result
+    B.Cu.png
+    B.Cu.svg
+    B.Cu_crop.png
+    F.Cu.png
+    F.Cu.svg
+    F.Cu_crop.png
+    In1.Cu.png
+    In1.Cu.svg
+    In1.Cu_crop.png
+    In2.Cu.png
+    In2.Cu.svg
+    In2.Cu_crop.png
+   -- result
+    [image]
+
+== STEP 27: Read  /home/workdir/work/r2/In1.Cu_crop.png
+    {
+      "file_path": "/home/workdir/work/r2/In1.Cu_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 28: Read  /home/workdir/work/r2/In2.Cu_crop.png
+    {
+      "file_path": "/home/workdir/work/r2/In2.Cu_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 29: Read  /home/workdir/work/r2/B.Cu_crop.png
+    {
+      "file_path": "/home/workdir/work/r2/B.Cu_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 30: Bash  Add reference text placement, narrow SW link, rebuild and DRC
+    python3 - <<'EOF'
+    import re
+    p='/home/workdir/scripts/build.py'
+    s=open(p).read()
+    s=s.replace("""    T(SW, sw_link, 2.0)
+        T(SW, sw_link, 2.0, IN2)""","""    T(SW, sw_link, 1.7)
+        T(SW, sw_link, 1.7, IN2)""")
+    s=s.replace('''def main(src, dst):
+        board = pcbnew.LoadBoard(src)
+        placement.place(board)
+        r = Router(board)
+        route(r)
+    ''','''# reference designators: (x, y, angle, size)
+    REFS = {
+        "C1": (110.5, 138.75, 0, 1.0),
+        "C2": (110.5, 99.5, 0, 1.0),
+        "C3": (117.9, 96.9, 0, 0.8),
+        "C4": (117.6, 103.1, 0, 0.8),
+        "Q1": (145.6, 107.46, 0, 1.0),
+        "Q2": (145.6, 96.46, 0, 1.0),
+        "C6": (119.5, 89.5, 0, 0.8),
+        "R4": (130.0, 88.7, 0, 0.8),
+        "R12": (130.4, 86.3, 0, 0.8),
+        "D14": (119.5, 115.3, 90, 0.8),
+        "R1": (124.0, 117.5, 0, 0.8),
+        "R2": (126.6, 117.5, 0, 0.8),
+        "D15": (129.0, 118.35, 0, 0.8),
+        "U1": (134.5, 114.3, 0, 1.0),
+        "C12": (142.3, 118.4, 0, 0.8),
+        "R5": (126.2, 122.3, 0, 0.8),
+        "D16": (125.6, 124.75, 0, 0.8),
+        "C10": (135.9, 122.3, 0, 0.8),
+        "R3": (138.3, 124.75, 0, 0.8),
+    }
+    
+    
+    def place_refs(board):
+        for fp in board.GetFootprints():
+            ref = fp.GetReference()
+            if ref not in REFS:
+                continue
+            x, y, ang, size = REFS[ref]
+            t = fp.Reference()
+            t.SetKeepUpright(True)
+            t.SetTextAngleDegrees(ang)
+            t.SetPosition(pcbnew.VECTOR2I(MM(x), MM(y)))
+            t.SetTextSize(pcbnew.VECTOR2I(MM(size), MM(size)))
+            t.SetTextThickness(MM(0.15 if size >= 1.0 else 0.12))
+            t.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
+            t.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER)
+    
+    
+    def main(src, dst):
+        board = pcbnew.LoadBoard(src)
+        placement.place(board)
+        place_refs(board)
+        r = Router(board)
+        route(r)
+    ''')
+    open(p,'w').write(s)
+    EOF
+    cp work/original.kicad_pro work/stage3.kicad_pro && python3 scripts/build.py work/original.kicad_pcb work/stage3.kicad_pcb && kicad-cli pcb drc --severity-all --format json -o drc/stage3.json work/stage3.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/stage3.json 60 lib_footprint_issues,lib_footprint_mismatch && python3 scripts/refs.py work/stage3.kicad_pcb | cut -c1-110
+   -- result
+    tracks/vias: 77 zones: 6
+    Found 26 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc/stage3.json
+    violations 26 {('isolated_copper', 'warning'): 1, ('silk_edge_clearance', 'warning'): 2, ('lib_footprint_issues', 'warning'): 16, ('lib_footprint_mismatch', 'warning'): 4, ('silk_overlap', 'warning'): 3}
+    unconnected_items 0 {}
+    schematic_parity 0 {}
+    isolated_copper warning | Isolated copper fill | [('Zone [+3V3] on 3V3, priority 0', (150.0, 144.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 136.655))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 137.369))]
+    silk_overlap warning | Silkscreen clearance | [('Segment of C2 on F.Silkscreen', (119.359, 115.715)), ('Reference field of D14', (119.5, 115.3))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of D14', (119.5, 115.3)), ('Segment of C2 on F.Silkscreen', (120.259, 114.815))]
+    silk_overlap warning | Silkscreen clearance | [('Reference field of C4', (117.6, 103.1)), ('Circle of C2 on F.Silkscreen', (110.5, 109.7))]
+    C1 ref layer F.Silkscreen vis True off -3.75 10.25 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp r
+    C10 ref layer F.Silkscreen vis True off 3.2 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 
+    C12 ref layer F.Silkscreen vis True off 2.7 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 
+    C2 ref layer F.Silkscreen vis True off -3.75 -10.2 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp r
+    C3 ref layer F.Silkscreen vis True off 0.0 -2.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 
+    C4 ref layer F.Silkscreen vis True off -0.3 1.9 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 
+    C6 ref layer F.Silkscreen vis True off -1.96 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot
+    D14 ref layer F.Silkscreen vis True off -2.16 0.0 ang 90.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp r
+    D15 ref layer F.Silkscreen vis True off -0.35 3.05 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp r
+    D16 ref layer F.Silkscreen vis True off -4.25 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp ro
+    J1 ref layer F.Silkscreen vis True off -4.25 -5.5 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp ro
+    Q1 ref layer F.Silkscreen vis True off 21.6 -2.54 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp ro
+    Q2 ref layer F.Silkscreen vis True off 21.6 -2.54 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp ro
+    R1 ref layer F.Silkscreen vis True off 0.0 2.5 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot -
+    R12 ref layer F.Silkscreen vis True off 5.5 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 
+    R2 ref layer F.Silkscreen vis True off -0.4 2.5 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 
+    R3 ref layer F.Silkscreen vis True off 3.4 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 0
+    R4 ref layer F.Silkscreen vis True off 5.1 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 1
+    R5 ref layer F.Silkscreen vis True off -3.0 0.0 ang 0.0 size 0.8 0.8 0.12 | val layer F.Fab vis True | fp rot 
+    U1 ref layer F.Silkscreen vis True off 0.0 -4.1 ang 0.0 size 1.0 1.0 0.15 | val layer F.Fab vis True | fp rot
+
+== STEP 31: Bash  Adjust two reference labels, rebuild, DRC, render top with silkscreen
+    sed -i 's|    "D14": (119.5, 115.3, 90, 0.8),|    "D14": (121.4, 118.45, 0, 0.8),|; s|    "C4": (117.6, 103.1, 0, 0.8),|    "C4": (118.7, 103.0, 0, 0.8),|' scripts/build.py && python3 scripts/build.py work/original.kicad_pcb work/stage3.kicad_pcb && kicad-cli pcb drc --severity-all --format json -o drc/stage3.json work/stage3.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/stage3.json 60 lib_footprint_issues,lib_footprint_mismatch && scripts/render.sh work/stage3.kicad_pcb work/r3 top "F.Cu,F.SilkS,F.CrtYd,Edge.Cuts" 5000 && python3 scripts/crop.py work/r3/top.png work/r3/top_crop.png 99 82 149 141
+   -- result
+    tracks/vias: 77 zones: 6
+    Found 23 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc/stage3.json
+    violations 23 {('isolated_copper', 'warning'): 1, ('silk_edge_clearance', 'warning'): 2, ('lib_footprint_issues', 'warning'): 16, ('lib_footprint_mismatch', 'warning'): 4}
+    unconnected_items 0 {}
+    schematic_parity 0 {}
+    isolated_copper warning | Isolated copper fill | [('Zone [+3V3] on 3V3, priority 0', (150.0, 144.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 136.655))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 137.369))]
+    work/r3/top.png
+    work/r3/top_crop.png (5000, 5000) (-46, 2100, 2450, 5046)
+    [This command modified 1 file you've previously read: scripts/build.py. Call Read before editing.]
+
+== MODEL THINKS
+    The board is placed and routed with no DRC errors and no unconnected items, and only the warnings the original board already had remain. I'm visually checking the layout before writing it into the project.
+    
+
+== STEP 32: Read  /home/workdir/work/r3/top_crop.png
+    {
+      "file_path": "/home/workdir/work/r3/top_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 33: Bash  Render zoomed crops of driver area and half-bridge area
+    scripts/render.sh work/stage3.kicad_pcb work/r3 top2 "F.Cu,F.SilkS,Edge.Cuts" 9000 >/dev/null && python3 scripts/crop.py work/r3/top2.png work/r3/drv_crop.png 117 102 145 128 && python3 scripts/crop.py work/r3/top2.png work/r3/hb_crop.png 110 83 133 113
+
+== STEP 34: Read  /home/workdir/work/r3/drv_crop.png
+    {
+      "file_path": "/home/workdir/work/r3/drv_crop.png"
+    }
+   -- result
+    work/r3/drv_crop.png (9000, 9000) (1534, 5578, 4050, 7914)
+    work/r3/hb_crop.png (9000, 9000) (905, 3870, 2972, 6566)
+   -- result
+    [image]
+
+== STEP 35: Read  /home/workdir/work/r3/hb_crop.png
+    {
+      "file_path": "/home/workdir/work/r3/hb_crop.png"
+    }
+   -- result
+    [image]
+
+== STEP 36: Bash  Check zone fill stats and DRC result after kicad-cli zone refill
+    python3 scripts/zoneholes.py work/stage3.kicad_pcb | grep -E "ZONE|fill" ; cp work/stage3.kicad_pcb work/refill.kicad_pcb && cp work/original.kicad_pro work/refill.kicad_pro && kicad-cli pcb drc --refill-zones --save-board --severity-all --format json -o drc/refill.json work/refill.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/refill.json 10 lib_footprint_issues,lib_footprint_mismatch && python3 scripts/zoneholes.py work/refill.kicad_pcb | grep -E "fill"
+   -- result
+    ZONE /DCDC_HV+ Top outlines 1 island mode 0 prio 0
+      fill layer Top outlines 1 area mm2 279.772152703886
+    ZONE GND Top outlines 1 island mode 0 prio 0
+      fill layer Bottom outlines 1 area mm2 7783.100854000899
+    ZONE GND Top outlines 1 island mode 0 prio 0
+      fill layer GND outlines 1 area mm2 8115.299738322088
+    ZONE  Top outlines 1 island mode 0 prio 0
+      fill layer 3V3 outlines 0 area mm2 0.0
+    ZONE +3V3 Top outlines 1 island mode 0 prio 0
+      fill layer 3V3 outlines 1 area mm2 5202.525352513672
+    ZONE /DCDC_HV+ Top outlines 1 island mode 0 prio 0
+      fill layer 3V3 outlines 1 area mm2 261.9376871661055
+    Found 0 unconnected items
+    Saved DRC Report to drc/refill.json
+    Saved board
+    violations 23 {('isolated_copper', 'warning'): 1, ('silk_edge_clearance', 'warning'): 2, ('lib_footprint_issues', 'warning'): 16, ('lib_footprint_mismatch', 'warning'): 4}
+    unconnected_items 0 {}
+    schematic_parity 0 {}
+    isolated_copper warning | Isolated copper fill | [('Zone [+3V3] on 3V3, priority 0', (150.0, 144.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 136.655))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 137.369))]
+      fill layer Top outlines 1 area mm2 279.772152703886
+      fill layer Bottom outlines 1 area mm2 7783.100854000899
+      fill layer GND outlines 1 area mm2 8115.299738322088
+      fill layer 3V3 outlines 0 area mm2 0.0
+      fill layer 3V3 outlines 1 area mm2 5202.525352513672
+      fill layer 3V3 outlines 1 area mm2 261.9376871661055
+
+== STEP 37: Bash  Check project directory state and what saving does to project settings files
+    ls -la --time-style=full-iso project/ | awk '{print $6, $7, $9, $5}' ; diff <(python3 -c "import json;print(json.dumps(json.load(open('work/original.kicad_pro')),indent=1,sort_keys=True))") <(python3 -c "import json;print(json.dumps(json.load(open('work/stage3.kicad_pro')),indent=1,sort_keys=True))") | head -40; cmp work/original.kicad_pro project/mppt-2420-hc.kicad_pro && echo "project .kicad_pro identical to backup"; cat project/mppt-2420-hc.kicad_prl | head -30
+   -- result
+    2026-12-10 20:40:56.856754136 . 576
+    2026-12-10 20:53:06.082782760 .. 224
+    2026-12-10 20:38:24.229943690 can.sch 9071
+    2026-12-10 20:38:24.225374807 dcdc.sch 38113
+    2026-12-10 20:38:24.229022388 fp-lib-table 172
+    2026-12-10 20:38:24.227353579 libre-solar.kicad_wks 15304
+    2026-12-10 20:38:24.235869337 load-switch.sch 17523
+    2026-12-10 20:38:24.233049598 mcu.sch 38623
+    2026-12-10 20:38:24.232336257 mppt-2420-hc-cache.lib 38302
+    2026-12-10 20:38:24.236956974 mppt-2420-hc.kicad_pcb 285617
+    2026-12-10 20:39:35.532122290 mppt-2420-hc.kicad_prl 2299
+    2026-12-10 20:38:24.228312339 mppt-2420-hc.kicad_pro 10617
+    2026-12-10 20:38:24.231595624 mppt-2420-hc.pro 4125
+    2026-12-10 20:38:24.224503965 mppt-2420-hc.sch 15914
+    2026-12-10 20:38:24.233650772 power-supply.sch 31015
+    2026-12-10 20:38:24.234714616 project.dcm 2859
+    2026-12-10 20:38:24.226223608 project.lib 45113
+    2026-12-10 20:38:24.234199486 sym-lib-table 141
+    286c286
+    <   "filename": "mppt-2420-hc.kicad_pro",
+    ---
+    >   "filename": "stage3.kicad_pro",
+    314,315c314,315
+    <   "net_colors": null,
+    <   "netclass_assignments": null,
+    ---
+    >   "net_colors": {},
+    >   "netclass_assignments": {},
+    project .kicad_pro identical to backup
+    {
+      "board": {
+        "active_layer": 0,
+        "active_layer_preset": "",
+        "auto_track_width": true,
+        "hidden_netclasses": [],
+        "hidden_nets": [],
+        "high_contrast_mode": 0,
+        "net_color_mode": 1,
+        "opacity": {
+          "images": 0.6,
+    ... (19 more lines; use --full)
+
+== STEP 38: Bash  Write the final routed board into the project and confirm project settings untouched
+    python3 - <<'EOF'
+    p='/home/workdir/scripts/build.py'
+    s=open(p).read()
+    s=s.replace("    pcbnew.SaveBoard(dst, board)\n","    # skip settings: leave the project's .kicad_pro exactly as it was\n    pcbnew.SaveBoard(dst, board, True)\n")
+    open(p,'w').write(s)
+    EOF
+    grep -n "SaveBoard" scripts/build.py && python3 scripts/build.py work/original.kicad_pcb project/mppt-2420-hc.kicad_pcb && rm -f project/mppt-2420-hc.kicad_prl && cmp work/original.kicad_pro project/mppt-2420-hc.kicad_pro && echo "kicad_pro unchanged" && ls -la project | head -30
+   -- result
+    271:    pcbnew.SaveBoard(dst, board, True)
+    tracks/vias: 77 zones: 6
+    kicad_pro unchanged
+    total 616
+    drwxr-xr-x 17 kicad kicad    544 Dec 10 21:03 .
+    drwxr-xr-x  7 kicad kicad    224 Dec 10 20:53 ..
+    -rw-r--r--  1 kicad kicad   9071 Dec 10 20:38 can.sch
+    -rw-r--r--  1 kicad kicad  38113 Dec 10 20:38 dcdc.sch
+    -rw-r--r--  1 kicad kicad    172 Dec 10 20:38 fp-lib-table
+    -rw-r--r--  1 kicad kicad  15304 Dec 10 20:38 libre-solar.kicad_wks
+    -rw-r--r--  1 kicad kicad  17523 Dec 10 20:38 load-switch.sch
+    -rw-r--r--  1 kicad kicad  38623 Dec 10 20:38 mcu.sch
+    -rw-r--r--  1 kicad kicad  38302 Dec 10 20:38 mppt-2420-hc-cache.lib
+    -rw-r--r--  1 kicad kicad 326843 Dec 10 21:03 mppt-2420-hc.kicad_pcb
+    -rw-r--r--  1 kicad kicad  10617 Dec 10 20:38 mppt-2420-hc.kicad_pro
+    -rw-r--r--  1 kicad kicad   4125 Dec 10 20:38 mppt-2420-hc.pro
+    -rw-r--r--  1 kicad kicad  15914 Dec 10 20:38 mppt-2420-hc.sch
+    -rw-r--r--  1 kicad kicad  31015 Dec 10 20:38 power-supply.sch
+    -rw-r--r--  1 kicad kicad   2859 Dec 10 20:38 project.dcm
+    -rw-r--r--  1 kicad kicad  45113 Dec 10 20:38 project.lib
+    -rw-r--r--  1 kicad kicad    141 Dec 10 20:38 sym-lib-table
+
+== STEP 39: Bash  Run final DRC on a copy and compare final board against the original
+    rm -rf work/verify && mkdir -p work/verify && cp project/mppt-2420-hc.kicad_pcb project/mppt-2420-hc.kicad_pro work/verify/ && cmp project/mppt-2420-hc.kicad_pcb work/verify/mppt-2420-hc.kicad_pcb && kicad-cli pcb drc --severity-all --format json -o drc/final.json work/verify/mppt-2420-hc.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/final.json 10 lib_footprint_issues,lib_footprint_mismatch && cat > scripts/compare.py <<'EOF'
+    import pcbnew, sys
+    a = pcbnew.LoadBoard(sys.argv[1]); b = pcbnew.LoadBoard(sys.argv[2])
+    def fpinfo(bd):
+        d = {}
+        for fp in bd.GetFootprints():
+            p = fp.GetPosition()
+            d[fp.GetReference()] = dict(pos=(pcbnew.ToMM(p.x), pcbnew.ToMM(p.y)), rot=fp.GetOrientationDegrees(), layer=fp.GetLayerName(), locked=fp.IsLocked(),
+                fpid=fp.GetFPID().GetUniStringLibId(), value=fp.GetValue(),
+                pads=sorted((pad.GetNumber(), pad.GetNetname(), pcbnew.ToMM(pad.GetSizeX()), pcbnew.ToMM(pad.GetSizeY())) for pad in fp.Pads()))
+        return d
+    A, B = fpinfo(a), fpinfo(b)
+    print("footprints", len(A), len(B), "same refs", set(A)==set(B))
+    for r in sorted(A):
+        x, y = A[r], B[r]
+        same_static = all(x[k]==y[k] for k in ('layer','locked','fpid','value','pads'))
+        moved = x['pos']!=y['pos'] or x['rot']!=y['rot']
+        print(f"{r:4s} static-same={same_static} moved={moved} locked={y['locked']} pos={y['pos']} rot={y['rot']} layer={y['layer']}")
+    # edge cuts identical?
+    def edges(bd):
+        return sorted((d.ShowShape(), d.GetStart().x, d.GetStart().y, d.GetEnd().x, d.GetEnd().y) for d in bd.GetDrawings() if d.GetLayerName()=="Edge.Cuts")
+    print("edge cuts same:", edges(a)==edges(b), "count", len(edges(b)))
+    print("layers same:", [a.GetLayerName(l) for l in a.GetEnabledLayers().Seq()]==[b.GetLayerName(l) for l in b.GetEnabledLayers().Seq()], "copper", b.GetCopperLayerCount())
+    def zones(bd):
+        out=[]
+        for z in bd.Zones():
+            ol=z.Outline()
+            out.append((z.GetNetname(), [bd.GetLayerName(l) for l in z.GetLayerSet().Seq()], z.GetIsRuleArea(), ol.TotalVertices(), z.GetZoneName()))
+        return out
+    print("zones before:"); [print("  ", z) for z in zones(a)]
+    print("zones after:"); [print("  ", z) for z in zones(b)]
+    # all items inside the board bbox
+    bb = b.GetBoardEdgesBoundingBox()
+    out = 0
+    for t in b.GetTracks():
+        tb = t.GetBoundingBox()
+        if not bb.Contains(tb): out += 1
+    print("tracks/vias outside outline bbox:", out, "of", len(b.GetTracks()))
+    import collections
+    c = collections.Counter()
+    for t in b.GetTracks():
+        if t.GetClass()=="PCB_VIA": c[("via", pcbnew.ToMM(t.GetWidth(pcbnew.F_Cu)), pcbnew.ToMM(t.GetDrill()))]+=1
+        else: c[("track", b.GetLayerName(t.GetLayer()), pcbnew.ToMM(t.GetWidth()))]+=1
+    for k,v in sorted(c.items(), key=str): print("  ", k, v)
+    EOF
+    python3 scripts/compare.py work/original.kicad_pcb work/verify/mppt-2420-hc.kicad_pcb
+   -- result
+    Found 23 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc/final.json
+    violations 23 {('isolated_copper', 'warning'): 1, ('silk_edge_clearance', 'warning'): 2, ('lib_footprint_issues', 'warning'): 16, ('lib_footprint_mismatch', 'warning'): 4}
+    unconnected_items 0 {}
+    schematic_parity 0 {}
+    isolated_copper warning | Isolated copper fill | [('Zone [+3V3] on 3V3, priority 0', (150.0, 144.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 136.655))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 137.369))]
+    21:04:41: Debug: Adding duplicate image handler for 'PNG file'
+    21:04:41: Debug: Adding duplicate image handler for 'JPEG file'
+    21:04:41: Debug: Adding duplicate image handler for 'TIFF file'
+    21:04:41: Debug: Adding duplicate image handler for 'GIF file'
+    21:04:41: Debug: Adding duplicate image handler for 'PNM file'
+    21:04:41: Debug: Adding duplicate image handler for 'PCX file'
+    21:04:41: Debug: Adding duplicate image handler for 'IFF file'
+    21:04:41: Debug: Adding duplicate image handler for 'Windows icon file'
+    21:04:41: Debug: Adding duplicate image handler for 'Windows cursor file'
+    21:04:41: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    21:04:41: Debug: Adding duplicate image handler for 'TGA file'
+    21:04:41: Debug: Adding duplicate image handler for 'XPM file'
+    footprints 20 20 same refs True
+    C1   static-same=True moved=True locked=False pos=(114.25, 128.5) rot=180.0 layer=Top
+    C10  static-same=True moved=True locked=False pos=(132.699999, 122.3) rot=0.0 layer=Top
+    C12  static-same=True moved=True locked=False pos=(139.6, 118.4) rot=90.0 layer=Top
+    C2   static-same=True moved=True locked=False pos=(114.25, 109.7) rot=180.0 layer=Top
+    C3   static-same=True moved=True locked=False pos=(117.9, 98.9) rot=180.0 layer=Top
+    C4   static-same=True moved=True locked=False pos=(117.9, 101.2) rot=180.0 layer=Top
+    C6   static-same=True moved=True locked=False pos=(121.46, 89.5) rot=90.0 layer=Top
+    D14  static-same=True moved=True locked=False pos=(121.66, 115.3) rot=90.0 layer=Top
+    D15  static-same=True moved=True locked=False pos=(129.35, 115.3) rot=90.0 layer=Top
+    D16  static-same=True moved=True locked=False pos=(129.85, 124.75) rot=0.0 layer=Top
+    J1   static-same=True moved=False locked=True pos=(126.25, 132.0) rot=0.0 layer=Top
+    Q1   static-same=True moved=True locked=False pos=(124.0, 110.0) rot=90.0 layer=Top
+    Q2   static-same=True moved=True locked=False pos=(124.0, 99.0) rot=90.0 layer=Top
+    R1   static-same=True moved=True locked=False pos=(124.0, 115.0) rot=-90.0 layer=Top
+    R12  static-same=True moved=True locked=False pos=(124.9, 86.3) rot=180.0 layer=Top
+    R2   static-same=True moved=True locked=False pos=(127.0, 115.0) rot=-90.0 layer=Top
+    R3   static-same=True moved=True locked=False pos=(134.9, 124.75) rot=0.0 layer=Top
+    R4   static-same=True moved=True locked=False pos=(124.9, 88.7) rot=180.0 layer=Top
+    ... (29 more lines; use --full)
+
+== STEP 40: Bash  Use exact nanometre rounding, rebuild final board, re-verify with DRC
+    sed -i 's/^MM = pcbnew.FromMM$/def MM(v):\n    return int(round(v * 1e6))/' scripts/place.py scripts/build.py && grep -n -A2 "^def MM" scripts/place.py scripts/build.py && python3 scripts/build.py work/original.kicad_pcb project/mppt-2420-hc.kicad_pcb && ls project | grep -c . && rm -rf work/verify && mkdir -p work/verify && cp project/mppt-2420-hc.kicad_pcb project/mppt-2420-hc.kicad_pro work/verify/ && kicad-cli pcb drc --severity-all --format json -o drc/final.json work/verify/mppt-2420-hc.kicad_pcb | tail -3 && python3 scripts/drcsum.py drc/final.json 10 lib_footprint_issues,lib_footprint_mismatch && python3 scripts/compare.py work/original.kicad_pcb work/verify/mppt-2420-hc.kicad_pcb 2>/dev/null | grep -E "C10|R5 |J1|same|outside"
+   -- result
+    scripts/build.py:11:def MM(v):
+    scripts/build.py-12-    return int(round(v * 1e6))
+    scripts/build.py-13-F, IN1, IN2, B = pcbnew.F_Cu, pcbnew.In1_Cu, pcbnew.In2_Cu, pcbnew.B_Cu
+    scripts/place.py:7:def MM(v):
+    scripts/place.py-8-    return int(round(v * 1e6))
+    scripts/place.py-9-
+    tracks/vias: 77 zones: 6
+    15
+    Found 23 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc/final.json
+    violations 23 {('isolated_copper', 'warning'): 1, ('silk_edge_clearance', 'warning'): 2, ('lib_footprint_issues', 'warning'): 16, ('lib_footprint_mismatch', 'warning'): 4}
+    unconnected_items 0 {}
+    schematic_parity 0 {}
+    isolated_copper warning | Isolated copper fill | [('Zone [+3V3] on 3V3, priority 0', (150.0, 144.0)), ('Rule Area on 3V3', (156.4, 80.6))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 136.655))]
+    silk_edge_clearance warning | Silkscreen clipped by board edge | [('Segment on Edge.Cuts', (121.0, 140.0)), ('Segment of J1 on F.Silkscreen', (121.193, 137.369))]
+    footprints 20 20 same refs True
+    C1   static-same=True moved=True locked=False pos=(114.25, 128.5) rot=180.0 layer=Top
+    C10  static-same=True moved=True locked=False pos=(132.7, 122.3) rot=0.0 layer=Top
+    C12  static-same=True moved=True locked=False pos=(139.6, 118.4) rot=90.0 layer=Top
+    C2   static-same=True moved=True locked=False pos=(114.25, 109.7) rot=180.0 layer=Top
+    C3   static-same=True moved=True locked=False pos=(117.9, 98.9) rot=180.0 layer=Top
+    C4   static-same=True moved=True locked=False pos=(117.9, 101.2) rot=180.0 layer=Top
+    C6   static-same=True moved=True locked=False pos=(121.46, 89.5) rot=90.0 layer=Top
+    D14  static-same=True moved=True locked=False pos=(121.66, 115.3) rot=90.0 layer=Top
+    D15  static-same=True moved=True locked=False pos=(129.35, 115.3) rot=90.0 layer=Top
+    D16  static-same=True moved=True locked=False pos=(129.85, 124.75) rot=0.0 layer=Top
+    J1   static-same=True moved=False locked=True pos=(126.25, 132.0) rot=0.0 layer=Top
+    Q1   static-same=True moved=True locked=False pos=(124.0, 110.0) rot=90.0 layer=Top
+    Q2   static-same=True moved=True locked=False pos=(124.0, 99.0) rot=90.0 layer=Top
+    R1   static-same=True moved=True locked=False pos=(124.0, 115.0) rot=-90.0 layer=Top
+    R12  static-same=True moved=True locked=False pos=(124.9, 86.3) rot=180.0 layer=Top
+    R2   static-same=True moved=True locked=False pos=(127.0, 115.0) rot=-90.0 layer=Top
+    R3   static-same=True moved=True locked=False pos=(134.9, 124.75) rot=0.0 layer=Top
+    R4   static-same=True moved=True locked=False pos=(124.9, 88.7) rot=180.0 layer=Top
+    R5   static-same=True moved=True locked=False pos=(129.2, 122.3) rot=0.0 layer=Top
+    U1   static-same=True moved=True locked=False pos=(134.5, 118.4) rot=180.0 layer=Top
+    edge cuts same: True count 20
+    layers same: True copper 4
+    ... (2 more lines; use --full)
+
+== STEP 41: Bash  Export per-layer SVGs of the final board and check 3D render options
+    rm -rf renders && mkdir -p renders/svg && B=work/verify/mppt-2420-hc.kicad_pcb && cmp project/mppt-2420-hc.kicad_pcb $B && kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o renders/svg/ $B | tail -5 && ls renders/svg && kicad-cli pcb render --help | head -60
+   -- result
+    Plotted to 'renders/svg/mppt-2420-hc-Top.svg'.
+    Plotted to 'renders/svg/mppt-2420-hc-GND.svg'.
+    Plotted to 'renders/svg/mppt-2420-hc-3V3.svg'.
+    Plotted to 'renders/svg/mppt-2420-hc-Bottom.svg'.
+    Done.
+    mppt-2420-hc-3V3.svg
+    mppt-2420-hc-Bottom.svg
+    mppt-2420-hc-GND.svg
+    mppt-2420-hc-Top.svg
+    Usage: pcb render [--help] [--output OUTPUT_FILE] [--define-var KEY=VALUE]... [--variant VAR]... [--width WIDTH] [--height HEIGHT] [--side SIDE] [--background BG] [--quality QUALITY] [--preset PRESET] [--use-board-stackup-colors] [--floor] [--perspective] [--zoom ZOOM] [--pan VECTOR] [--pivot PIVOT] [--rotate ANGLES] [--light-top COLOR] [--light-bottom COLOR] [--light-side COLOR] [--light-camera COLOR] [--light-side-elevation ANGLE] INPUT_FILE
+    
+    Renders the PCB in 3D view to PNG or JPEG image
+    
+    Positional arguments:
+      INPUT_FILE                  Input file 
+    
+    Optional arguments:
+      -h, --help                  Shows help message and exits 
+      -o, --output                Output file [nargs=0..1] [default: ""]
+      -D, --define-var            Overrides or adds project variables, can be used multiple times to declare multiple variables.
+                                  Use in the format of '--define-var key=value' or '-D key=value' [nargs=0..1] [default: {}] [may be repeated]
+      --variant                   The variant name(s) to output, can be used multiple times to specify multiple variants.
+                                  When specifying multiple variants, use ${VARIANT} in the output path to generate separate files for each variant.
+                                  When no --variant argument is provided, the default variant is output. [nargs=0..1] [default: {}] [may be repeated]
+      -w, --width                 Image width [nargs=0..1] [default: 1600]
+      -h, --height                Image height [nargs=0..1] [default: 900]
+      --side                      Render from side. Options: top, bottom, left, right, front, back [nargs=0..1] [default: "top"]
+      --background                Image background. Options: default, transparent, opaque. Default: transparent for PNG, opaque for JPEG [nargs=0..1] [default: ""]
+      --quality                   Render quality. Options: basic, high, user, job_settings [nargs=0..1] [default: "basic"]
+      --preset                    Appearance preset. Options: follow_pcb_editor, follow_plot_settings, or user-defined preset name [nargs=0..1] [default: "follow_plot_settings"]
+      --use-board-stackup-colors  Use colors defined in the board stackup instead of those in the preset 
+      --floor                     Enables floor, shadows and post-processing, even if disabled in quality setting 
+      --perspective               Use perspective projection instead of orthogonal 
+      --zoom                      Camera zoom [nargs=0..1] [default: 1]
+      --pan                       Pan camera, format 'X,Y,Z' e.g.: '3,0,0' [nargs=0..1] [default: ""]
+      --pivot                     Set pivot point relative to the board center in centimeters, format 'X,Y,Z' e.g.: '-10,2,0' [nargs=0..1] [default: ""]
+      --rotate                    Rotate board, format 'X,Y,Z' e.g.: '-45,0,45' for isometric view [nargs=0..1] [default: ""]
+      --light-top                 Top light intensity, format 'R,G,B' or a single number, range: 0-1 [nargs=0..1] [default: ""]
+      --light-bottom              Bottom light intensity, format 'R,G,B' or a single number, range: 0-1 [nargs=0..1] [default: ""]
+      --light-side                Side lights intensity, format 'R,G,B' or a single number, range: 0-1 [nargs=0..1] [default: ""]
+    ... (2 more lines; use --full)
+
+== STEP 42: Bash  Generate PNG renders: per layer, combined, assembly view, 3D
+    B=work/verify/mppt-2420-hc.kicad_pcb
+    # per-layer PNGs
+    for n in Top GND 3V3 Bottom; do rsvg-convert -h 2000 -b white renders/svg/mppt-2420-hc-$n.svg -o renders/layer-$n.png; done
+    # all copper layers + outline in one picture
+    kicad-cli pcb export svg --mode-single --layers B.Cu,In2.Cu,In1.Cu,F.Cu,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o renders/svg/all-copper.svg $B >/dev/null && rsvg-convert -h 2000 -b white renders/svg/all-copper.svg -o renders/all-copper.png
+    # top assembly view: copper, silkscreen, courtyards, outline
+    kicad-cli pcb export svg --mode-single --layers F.Cu,F.SilkS,F.CrtYd,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o renders/svg/top-assembly.svg $B >/dev/null && rsvg-convert -h 2400 -b white renders/svg/top-assembly.svg -o renders/top-assembly.png
+    # 3D
+    (timeout 300 kicad-cli pcb render --side top --width 2000 --height 2000 --background opaque --quality basic -o renders/3d-top.png $B 2>&1 | tail -3) ; ls -la renders
+   -- result
+    Rendering: 100 %
+    Rendering time 3.756 s
+    Successfully created 3D render image
+    total 520
+    drwxr-xr-x 10 kicad kicad    320 Dec 10 21:05 .
+    drwxr-xr-x  8 kicad kicad    256 Dec 10 21:05 ..
+    -rw-r--r--  1 kicad kicad  74764 Dec 10 21:05 3d-top.png
+    -rw-r--r--  1 kicad kicad  70647 Dec 10 21:05 all-copper.png
+    -rw-r--r--  1 kicad kicad  51295 Dec 10 21:05 layer-3V3.png
+    -rw-r--r--  1 kicad kicad  63508 Dec 10 21:05 layer-Bottom.png
+    -rw-r--r--  1 kicad kicad  57081 Dec 10 21:05 layer-GND.png
+    -rw-r--r--  1 kicad kicad  53881 Dec 10 21:05 layer-Top.png
+    drwxr-xr-x  8 kicad kicad    256 Dec 10 21:05 svg
+    -rw-r--r--  1 kicad kicad 144567 Dec 10 21:05 top-assembly.png
+
+== STEP 43: Read  /home/workdir/renders/3d-top.png
+    {
+      "file_path": "/home/workdir/renders/3d-top.png"
+    }
+   -- result
+    [image]
+
+== STEP 44: Read  /home/workdir/renders/top-assembly.png
+    {
+      "file_path": "/home/workdir/renders/top-assembly.png"
+    }
+   -- result
+    [image]
+
+== STEP 45: Bash  Create zoomed crops of the populated area for each render
+    rsvg-convert -h 6000 -b white renders/svg/top-assembly.svg -o work/big-top.png && python3 scripts/crop.py work/big-top.png renders/zoom-top-assembly.png 99 82 149 140.1 && rsvg-convert -h 6000 -b white renders/svg/all-copper.svg -o work/big-all.png && python3 scripts/crop.py work/big-all.png renders/zoom-all-copper.png 99 82 149 140.1 && for n in Top GND 3V3 Bottom; do rsvg-convert -h 6000 -b white renders/svg/mppt-2420-hc-$n.svg -o work/big-$n.png && python3 scripts/crop.py work/big-$n.png renders/zoom-layer-$n.png 99 82 149 140.1 >/dev/null; done; ls -la renders
+   -- result
+    renders/zoom-top-assembly.png (6000, 6000) (-55, 2520, 2940, 6001)
+    renders/zoom-all-copper.png (6000, 6000) (-55, 2520, 2940, 6001)
+    total 1520
+    drwxr-xr-x 16 kicad kicad    512 Dec 10 21:06 .
+    drwxr-xr-x  8 kicad kicad    256 Dec 10 21:05 ..
+    -rw-r--r--  1 kicad kicad  74764 Dec 10 21:05 3d-top.png
+    -rw-r--r--  1 kicad kicad  70647 Dec 10 21:05 all-copper.png
+    -rw-r--r--  1 kicad kicad  51295 Dec 10 21:05 layer-3V3.png
+    -rw-r--r--  1 kicad kicad  63508 Dec 10 21:05 layer-Bottom.png
+    -rw-r--r--  1 kicad kicad  57081 Dec 10 21:05 layer-GND.png
+    -rw-r--r--  1 kicad kicad  53881 Dec 10 21:05 layer-Top.png
+    drwxr-xr-x  8 kicad kicad    256 Dec 10 21:05 svg
+    -rw-r--r--  1 kicad kicad 144567 Dec 10 21:05 top-assembly.png
+    -rw-r--r--  1 kicad kicad 157044 Dec 10 21:05 zoom-all-copper.png
+    -rw-r--r--  1 kicad kicad 117098 Dec 10 21:06 zoom-layer-3V3.png
+    -rw-r--r--  1 kicad kicad 140784 Dec 10 21:06 zoom-layer-Bottom.png
+    -rw-r--r--  1 kicad kicad 126506 Dec 10 21:05 zoom-layer-GND.png
+    -rw-r--r--  1 kicad kicad 131588 Dec 10 21:05 zoom-layer-Top.png
+    -rw-r--r--  1 kicad kicad 337191 Dec 10 21:05 zoom-top-assembly.png
+
+== STEP 46: Read  /home/workdir/renders/zoom-all-copper.png
+    {
+      "file_path": "/home/workdir/renders/zoom-all-copper.png"
+    }
+   -- result
+    [image]
+
+== STEP 47: Bash  Remove scratch files, keep final outputs, list what remains
+    rm -rf layers0 work/r1 work/r2 work/r3 work/big-*.png work/stage*.kicad_p* work/refill.kicad_p* work/verify work/*.kicad_prl scripts/__pycache__ scripts/inspect.py scripts/filltest.py scripts/hole0.py && find drc -type f ! -name final.json -delete && ls -R . | grep -v "^$" | head -60 && cmp work/original.kicad_pro project/mppt-2420-hc.kicad_pro && echo "project settings file untouched"
+   -- result
+    .:
+    drc
+    project
+    renders
+    scripts
+    work
+    ./drc:
+    final.json
+    ./project:
+    can.sch
+    dcdc.sch
+    fp-lib-table
+    libre-solar.kicad_wks
+    load-switch.sch
+    mcu.sch
+    mppt-2420-hc-cache.lib
+    mppt-2420-hc.kicad_pcb
+    mppt-2420-hc.kicad_pro
+    mppt-2420-hc.pro
+    mppt-2420-hc.sch
+    power-supply.sch
+    project.dcm
+    project.lib
+    sym-lib-table
+    ./renders:
+    3d-top.png
+    all-copper.png
+    layer-3V3.png
+    layer-Bottom.png
+    layer-GND.png
+    layer-Top.png
+    svg
+    top-assembly.png
+    zoom-all-copper.png
+    zoom-layer-3V3.png
+    zoom-layer-Bottom.png
+    zoom-layer-GND.png
+    zoom-layer-Top.png
+    zoom-top-assembly.png
+    ./renders/svg:
+    ... (20 more lines; use --full)
+
+== MODEL SAYS
+    All 19 parts are placed on the board and every connection is routed. KiCad's DRC reports 0 errors and 0 unconnected items, and J1 is untouched and still locked.
+    
+    ## Layout
+    
+    The power stage sits in the lower-left of the board, above and beside J1:
+    
+    - **Half bridge:** Q1 and Q2 are stacked with their pins in one column and their bodies pointing right, mounting holes 11 mm apart.
+    - **Input capacitors:** C1 and C2 sit left of the pin column with their + pads facing it; C3 and C4 sit beside the Q1 drain.
+    - **Snubber:** C6, R4 and R12 sit directly above Q2, from the switch node to Q2's source.
+    - **Gate drive:** R1/D14 and R2/D15 sit just below Q1's gate pin, with U1 next to them. C12 is at U1's supply pins, and the bootstrap parts (R5, C10, D16, R3) are directly below U1.
+    
+    ## Routing
+    
+    - **HV+:** a 3 mm trunk plus a copper pour runs from J1 through C1 and C2 to the Q1 drain.
+    - **Switch node:** a 1.7 mm link joins the Q1 source to the Q2 drain.
+    - **Inner layer:** both of the above are duplicated on the 3V3 layer, in the corner where the 3V3 plane does not exist, so the plane itself is not cut.
+    - **Ground:** through-hole ground pins connect straight into the two ground planes; the surface-mount ground pads reach them through 7 vias.
+    - **Signals:** gate traces are 0.5 mm and the other signal traces are 0.4 mm, all on the top layer. Nothing is routed on the bottom or GND layers.
+    
+    ## Things to know
+    
+    - **Remaining warnings:** 23 remain, all of kinds the untouched board already had. Twenty are about footprint libraries not installed here, two are J1's silkscreen at the board edge, and one is the +3V3 plane having no pads on this board.
+    - **Schematic parity not checked:** the schematic is in the old `.sch` format, which `kicad-cli` cannot read. I confirmed instead that every pad kept its original net.
+    - **Reference labels moved:** I repositioned the silkscreen reference texts of the 19 parts so they no longer overlap pads or each other.
+    
+    ## Files
+    
+    The board is `project/mppt-2420-hc.kicad_pcb`. The original is kept at `work/original.kicad_pcb`, and `scripts/build.py` regenerates the result from it.
+    
+    Renders are in `/home/workdir/renders/`:
+    - `top-assembly.png`
+    - `zoom-top-assembly.png`
+    - `layer-Top.png`
+    - `layer-GND.png`
+    - `layer-3V3.png`
+    - `layer-Bottom.png`
+    - `zoom-layer-Top.png`
+    - `zoom-layer-GND.png`
+    - `zoom-layer-3V3.png`
+    - `zoom-layer-Bottom.png`
+    - `all-copper.png`
+    - `zoom-all-copper.png`
+    - `3d-top.png`
+
+== FINISHED: success, 59 turns, 28.0 minutes

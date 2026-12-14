@@ -1,0 +1,1045 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `lpddr4-test-board.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 2 parts.
+    
+    One part, J9, is placed and locked: leave it where it is. The other 1 parts stand in rows below the board outline:
+    
+    U3
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-fable-5-2, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== STEP 1: Bash  List project files and check KiCad tools
+    ls -la && ls -la project/ && which kicad-cli && kicad-cli --version && python3 -c "import pcbnew; print(pcbnew.Version())"
+   -- result
+    total 8
+    drwxr-xr-x  3 kicad kicad   96 Dec 10 20:32 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x 14 kicad kicad  448 Dec 10 20:32 project
+    total 4900
+    drwxr-xr-x 14 kicad kicad     448 Dec 10 20:32 .
+    drwxr-xr-x  3 kicad kicad      96 Dec 10 20:32 ..
+    -rw-r--r--  1 kicad kicad   11358 Dec 10 20:32 LICENSE
+    -rw-r--r--  1 kicad kicad  381129 Dec 10 20:32 config-spi.kicad_sch
+    -rw-r--r--  1 kicad kicad  328985 Dec 10 20:32 ethernet.kicad_sch
+    -rw-r--r--  1 kicad kicad  514632 Dec 10 20:32 fpga-banks.kicad_sch
+    -rw-r--r--  1 kicad kicad  560377 Dec 10 20:32 fpga-power.kicad_sch
+    -rw-r--r--  1 kicad kicad   60567 Dec 10 20:32 hyperram.kicad_sch
+    -rw-r--r--  1 kicad kicad  442624 Dec 10 20:32 interfaces.kicad_sch
+    -rw-r--r--  1 kicad kicad 1256314 Dec 10 20:32 lpddr4-test-board.kicad_pcb
+    -rw-r--r--  1 kicad kicad   17972 Dec 10 20:32 lpddr4-test-board.kicad_pro
+    -rw-r--r--  1 kicad kicad  191584 Dec 10 20:32 lpddr4-test-board.kicad_sch
+    -rw-r--r--  1 kicad kicad  203478 Dec 10 20:32 sodimm.kicad_sch
+    -rw-r--r--  1 kicad kicad 1025503 Dec 10 20:32 supply.kicad_sch
+    /usr/bin/kicad-cli
+    10.0.8
+    10.0.8
+
+== STEP 2: Bash  Inspect board contents with pcbnew
+    mkdir -p scripts && cat > scripts/inspect.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    print("layers:", [b.GetLayerName(l) for l in b.GetEnabledLayers().Seq() if pcbnew.IsCopperLayer(l)])
+    bb = b.GetBoardEdgesBoundingBox()
+    print("edge bbox mm:", pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()), pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom()))
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        print(fp.GetReference(), fp.GetValue(), fp.GetFPIDAsString(), "pos", pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), "rot", fp.GetOrientationDegrees(), "layer", fp.GetLayerName(), "locked", fp.IsLocked(), "pads", len(fp.Pads()))
+        fbb = fp.GetBoundingBox(False)
+        print("   bbox", pcbnew.ToMM(fbb.GetLeft()), pcbnew.ToMM(fbb.GetTop()), pcbnew.ToMM(fbb.GetRight()), pcbnew.ToMM(fbb.GetBottom()))
+    print("tracks:", len(b.GetTracks()))
+    print("zones:", len(b.Zones()))
+    for z in b.Zones():
+        print("  zone", z.GetNetname(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "prio", z.GetAssignedPriority(), "filled", z.IsFilled(), "keepout", z.GetIsRuleArea(), z.GetBoundingBox().GetLeft()/1e6, z.GetBoundingBox().GetTop()/1e6, z.GetBoundingBox().GetRight()/1e6, z.GetBoundingBox().GetBottom()/1e6)
+    print("drawings:", len(b.GetDrawings()))
+    for d in b.GetDrawings():
+        print("  ", d.GetClass(), b.GetLayerName(d.GetLayer()), d.GetBoundingBox().GetLeft()/1e6, d.GetBoundingBox().GetTop()/1e6, d.GetBoundingBox().GetRight()/1e6, d.GetBoundingBox().GetBottom()/1e6)
+    ds = b.GetDesignSettings()
+    print("min clearance", ds.m_MinClearance/1e6, "min track", ds.m_TrackMinWidth/1e6, "min via", ds.m_ViasMinSize/1e6, "min via drill", ds.m_MinThroughDrill/1e6, "min annular", ds.m_ViasMinAnnularWidth/1e6, "hole clearance", ds.m_HoleClearance/1e6, "hole2hole", ds.m_HoleToHoleMin/1e6, "edge clr", ds.m_CopperEdgeClearance/1e6)
+    print("nets:", b.GetNetCount())
+    EOF
+    python3 scripts/inspect.py project/lpddr4-test-board.kicad_pcb
+   -- result
+    layers: ['F.Cu', 'B.Cu', 'In1.GND', 'In2.Cu', 'In3.GND', 'In4.VCC', 'In5.Cu', 'In6.VCC']
+    edge bbox mm: 106.94 45.94 217.06 136.06
+    J9 Bus_DDR4_SODIMM_TE_2309409 antmicro-footprints:Bus_DDR4_SODIMM_TE_2309409 pos 150.411328 66.671157 rot 180.0 layer F.Cu locked True pads 264
+       bbox 111.156328 53.646157 189.696328 80.171157
+    U3 XC7K70T-FBG484 antmicro-footprints:BGA-484_23x23mm_Layout22x22_P1mm_FBG484 pos 119.485 160.605 rot 0.0 layer F.Cu locked False pads 484
+       bbox 106.96 148.08 132.009 173.129
+    tracks: 0
+    zones: 10
+      zone GND ['In1.GND'] prio 0 filled True keepout False 107.0 46.0 217.0 136.0
+      zone GND ['In2.Cu'] prio 0 filled True keepout False 107.236328 46.297157 216.636328 135.697157
+      zone  ['In2.Cu'] prio 0 filled False keepout True 156.6 71.4 171.0 88.4
+      zone GND ['In3.GND'] prio 0 filled True keepout False 107.0 46.0 217.0 136.0
+      zone 1V8_SYS ['In4.VCC'] prio 3 filled True keepout False 115.011233 66.1 181.761233 108.999017
+      zone GND ['In4.VCC'] prio 0 filled True keepout False 107.0 46.0 217.0 136.0
+      zone 3V3_SYS ['In5.Cu'] prio 0 filled True keepout False 107.0 46.0 217.0 136.0
+      zone GND ['In6.VCC'] prio 0 filled True keepout False 116.9982 71.9982 118.95 73.601797
+      zone GND ['In6.VCC'] prio 0 filled True keepout False 116.9982 75.7982 118.95 77.401797
+      zone GND ['In6.VCC'] prio 0 filled True keepout False 107.0 46.0 217.0 136.0
+    drawings: 5
+       PCB_SHAPE Edge.Cuts 106.94 45.94 217.06 46.06
+       PCB_SHAPE Edge.Cuts 106.94 45.94 107.06 136.06
+       PCB_SHAPE Edge.Cuts 216.94 45.94 217.06 75.06
+       PCB_SHAPE Edge.Cuts 216.94 74.94 217.06 136.06
+       PCB_SHAPE Edge.Cuts 106.94 135.94 217.06 136.06
+    min clearance 0.1 min track 0.1 min via 0.45 min via drill 0.15 min annular 0.05 hole clearance 0.25 hole2hole 0.25 edge clr 0.05
+    nets: 15
+
+== STEP 3: Bash  List nets and their pads
+    cat > scripts/nets.py <<'EOF'
+    import pcbnew, sys
+    from collections import defaultdict
+    b = pcbnew.LoadBoard(sys.argv[1])
+    nets = defaultdict(list)
+    for fp in b.GetFootprints():
+        for p in fp.Pads():
+            nets[p.GetNetname()].append((fp.GetReference(), p.GetNumber(), p.GetPinFunction(), pcbnew.ToMM(p.GetPosition().x), pcbnew.ToMM(p.GetPosition().y), pcbnew.ToMM(p.GetSize().x), pcbnew.ToMM(p.GetSize().y), p.GetAttribute(), p.GetLayerSet().FmtHex() if False else [b.GetLayerName(l) for l in p.GetLayerSet().Seq() if pcbnew.IsCopperLayer(l)]))
+    for n, pads in sorted(nets.items()):
+        print(repr(n), len(pads))
+        if n == '' or len(pads) > 40:
+            refs = defaultdict(int)
+            for p in pads: refs[p[0]] += 1
+            print("   ", dict(refs))
+            continue
+        for p in pads:
+            print("   ", p)
+    for n in b.GetNetInfo().NetsByName():
+        print("NET", n, b.GetNetInfo().GetNetItem(str(n)).GetNetClassName())
+    EOF
+    python3 scripts/nets.py project/lpddr4-test-board.kicad_pcb
+   -- result
+    '' 726
+        {'J9': 253, 'U3': 473}
+    'DMI_0A' 2
+        ('J9', '197', '197', 168.036328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'M3', 'IO_L1N_T0_34', 110.985, 161.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ00_A' 2
+        ('J9', '203', '203', 169.536328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'L1', 'IO_L2N_T0_34', 108.985, 160.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ01_A' 2
+        ('J9', '205', '205', 170.036328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'K2', 'IO_L4N_T0_34', 109.985, 159.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ02_A' 2
+        ('J9', '207', '207', 170.536328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'K1', 'IO_L2P_T0_34', 108.985, 159.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ03_A' 2
+        ('J9', '209', '209', 171.036328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'K3', 'IO_L4P_T0_34', 110.985, 159.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ04_A' 2
+        ('J9', '187', '187', 165.536328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'R1', 'IO_L8N_T1_34', 108.985, 164.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ05_A' 2
+        ('J9', '189', '189', 166.036328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'P2', 'IO_L7P_T1_34', 109.985, 163.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ06_A' 2
+        ('J9', '191', '191', 166.536328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'P1', 'IO_L8P_T1_34', 108.985, 163.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ07_A' 2
+        ('J9', '193', '193', 167.036328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'N2', 'IO_L5N_T0_34', 109.985, 162.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ_S0_N' 2
+        ('J9', '199', '199', 168.536328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'M1', 'IO_L3N_T0_DQS_34', 108.985, 161.105, 0.51, 0.51, 1, ['F.Cu'])
+    'DQ_S0_P' 2
+        ('J9', '201', '201', 169.036328, 78.847157, 0.3, 1.75, 1, ['F.Cu'])
+        ('U3', 'M2', 'IO_L3P_T0_DQS_34', 109.985, 161.105, 0.51, 0.51, 1, ['F.Cu'])
+    NET  Default
+    NET 1V8_SYS Default
+    NET 3V3_SYS Default
+    NET DMI_0A Default
+    NET DQ00_A Default
+    ... (10 more lines; use --full)
+
+== STEP 4: Bash  Export schematic netlist and list nets joining J9 and U3
+    mkdir -p work && kicad-cli sch export netlist --format kicadxml -o work/netlist.xml project/lpddr4-test-board.kicad_sch 2>&1 | tail -5; ls -la work; cat > scripts/netlist.py <<'EOF'
+    import sys, xml.etree.ElementTree as ET
+    from collections import defaultdict
+    t = ET.parse(sys.argv[1])
+    root = t.getroot()
+    comps = {}
+    for c in root.find('components'):
+        ref = c.get('ref')
+        comps[ref] = (c.findtext('value'), c.findtext('footprint'))
+    print("ncomps", len(comps))
+    print("J9", comps.get('J9'), "U3", comps.get('U3'))
+    nets = {}
+    for n in root.find('nets'):
+        name = n.get('name')
+        nodes = [(nd.get('ref'), nd.get('pin'), nd.get('pinfunction'), nd.get('pintype')) for nd in n.findall('node')]
+        nets[name] = nodes
+    want = set(sys.argv[2:]) or {'J9','U3'}
+    cnt = 0
+    for name, nodes in sorted(nets.items()):
+        refs = set(r for r,_,_,_ in nodes)
+        here = [nd for nd in nodes if nd[0] in want]
+        if len(here) >= 2:
+            cnt += 1
+            other = sorted(refs - want)
+            print(name, "| here:", [(r,p,f) for r,p,f,_ in here] if len(here) < 12 else f"{len(here)} pads", "| others:", other[:10], len(other))
+    print("nets with >=2 pads here:", cnt)
+    EOF
+    python3 scripts/netlist.py work/netlist.xml
+   -- result
+    total 2072
+    drwxr-xr-x 3 kicad kicad      96 Dec 10 20:32 .
+    drwxr-xr-x 5 kicad kicad     160 Dec 10 20:32 ..
+    -rw-r--r-- 1 kicad kicad 1088628 Dec 10 20:32 netlist.xml
+    ncomps 469
+    J9 ('Bus_DDR4_SODIMM_TE_2309409', 'antmicro-footprints:Bus_DDR4_SODIMM_TE_2309409') U3 ('XC7K70T-FBG484', 'antmicro-footprints:BGA-484_23x23mm_Layout22x22_P1mm_FBG484')
+    1V0_SYS | here: 17 pads | others: ['C25', 'C29', 'C33', 'C37', 'C41', 'C44', 'C48', 'C52', 'C56', 'C59'] 25
+    1V1_DDR | here: 16 pads | others: ['J7', 'R164', 'U15'] 3
+    1V8_DDR | here: [('J9', '116', '116_116'), ('J9', '118', '118_118'), ('J9', '120', '120_120'), ('J9', '122', '122_122'), ('J9', '124', '124_124'), ('J9', '252', '252_252'), ('J9', '254', '254_254'), ('J9', '256', '256_256'), ('J9', '258', '258_258'), ('J9', '260', '260_260')] | others: ['C149', 'C150', 'R165', 'U16'] 4
+    1V8_SYS | here: [('U3', 'K10', 'VCCAUX_K10'), ('U3', 'K12', 'VCCADC_0_K12'), ('U3', 'M10', 'VCCAUX_M10'), ('U3', 'P10', 'VCCAUX_P10'), ('U3', 'P12', 'VCCAUX_P12'), ('U3', 'P7', 'VCCBATT_0_P7'), ('U3', 'P8', 'VCCAUX_P8'), ('U3', 'R11', 'VCCAUX_R11'), ('U3', 'R9', 'VCCAUX_R9')] | others: ['C147', 'C151', 'C26', 'C30', 'C34', 'C38', 'C42', 'C45', 'C49', 'C53'] 22
+    3V3_SYS | here: 24 pads | others: ['C1', 'C101', 'C105', 'C109', 'C114', 'C117', 'C12', 'C144', 'C15', 'C188'] 110
+    CA2_A | here: [('J9', '162', '162_162'), ('U3', 'AA4', 'IO_L24P_T3_34_AA4')] | others: [] 0
+    CA3_A | here: [('J9', '160', '160_160'), ('U3', 'AA3', 'IO_L23P_T3_34_AA3')] | others: [] 0
+    CA4_A | here: [('J9', '158', '158_158'), ('U3', 'AB3', 'IO_L24N_T3_34_AB3')] | others: [] 0
+    CA5_A | here: [('J9', '156', '156_156'), ('U3', 'AB2', 'IO_L23N_T3_34_AB2')] | others: [] 0
+    CA_0A | here: [('J9', '204', '204_204'), ('U3', 'L3', 'IO_L1P_T0_34_L3')] | others: [] 0
+    CA_1A | here: [('J9', '206', '206_206'), ('U3', 'L5', 'IO_L6P_T0_34_L5')] | others: [] 0
+    CKE0_A | here: [('J9', '196', '196_196'), ('U3', 'N4', 'IO_L9N_T1_DQS_34_N4')] | others: [] 0
+    CK_A_N | here: [('J9', '164', '164_164'), ('U3', 'Y2', 'IO_L21N_T3_DQS_34_Y2')] | others: [] 0
+    CK_A_P | here: [('J9', '166', '166_166'), ('U3', 'Y3', 'IO_L21P_T3_DQS_34_Y3')] | others: [] 0
+    CS0_A | here: [('J9', '194', '194_194'), ('U3', 'N3', 'IO_L5P_T0_34_N3')] | others: [] 0
+    DMI_0A | here: [('J9', '197', '197_197'), ('U3', 'M3', 'IO_L1N_T0_34_M3')] | others: [] 0
+    DMI_1A | here: [('J9', '171', '171_171'), ('U3', 'W1', 'IO_L20P_T3_34_W1')] | others: [] 0
+    DQ00_A | here: [('J9', '203', '203_203'), ('U3', 'L1', 'IO_L2N_T0_34_L1')] | others: [] 0
+    DQ01_A | here: [('J9', '205', '205_205'), ('U3', 'K2', 'IO_L4N_T0_34_K2')] | others: [] 0
+    DQ02_A | here: [('J9', '207', '207_207'), ('U3', 'K1', 'IO_L2P_T0_34_K1')] | others: [] 0
+    DQ03_A | here: [('J9', '209', '209_209'), ('U3', 'K3', 'IO_L4P_T0_34_K3')] | others: [] 0
+    DQ04_A | here: [('J9', '187', '187_187'), ('U3', 'R1', 'IO_L8N_T1_34_R1')] | others: [] 0
+    DQ05_A | here: [('J9', '189', '189_189'), ('U3', 'P2', 'IO_L7P_T1_34_P2')] | others: [] 0
+    DQ06_A | here: [('J9', '191', '191_191'), ('U3', 'P1', 'IO_L8P_T1_34_P1')] | others: [] 0
+    DQ07_A | here: [('J9', '193', '193_193'), ('U3', 'N2', 'IO_L5N_T0_34_N2')] | others: [] 0
+    DQ08_A | here: [('J9', '169', '169_169'), ('U3', 'W2', 'IO_L17N_T2_34_W2')] | others: [] 0
+    DQ09_A | here: [('J9', '167', '167_167'), ('U3', 'Y1', 'IO_L20N_T3_34_Y1')] | others: [] 0
+    DQ10_A | here: [('J9', '165', '165_165'), ('U3', 'AA1', 'IO_L22P_T3_34_AA1')] | others: [] 0
+    DQ11_A | here: [('J9', '163', '163_163'), ('U3', 'AB1', 'IO_L22N_T3_34_AB1')] | others: [] 0
+    DQ12_A | here: [('J9', '185', '185_185'), ('U3', 'R2', 'IO_L7N_T1_34_R2')] | others: [] 0
+    DQ13_A | here: [('J9', '183', '183_183'), ('U3', 'T1', 'IO_L10P_T1_34_T1')] | others: [] 0
+    DQ14_A | here: [('J9', '181', '181_181'), ('U3', 'T3', 'IO_L12N_T1_MRCC_34_T3')] | others: [] 0
+    DQ15_A | here: [('J9', '179', '179_179'), ('U3', 'U1', 'IO_L10N_T1_34_U1')] | others: [] 0
+    DQ_S0_N | here: [('J9', '199', '199_199'), ('U3', 'M1', 'IO_L3N_T0_DQS_34_M1')] | others: [] 0
+    ... (28 more lines; use --full)
+
+== STEP 5: Bash  Look at raw net entries and header of the board file
+    cd project && grep -n "(net " lpddr4-test-board.kicad_pcb | sort | uniq -c | sort -rn | head -40; grep -c "(pad " lpddr4-test-board.kicad_pcb; head -120 lpddr4-test-board.kicad_pcb
+   -- result
+          1 40921:		(net "GND")
+          1 40731:		(net "GND")
+          1 40541:		(net "GND")
+          1 40480:		(net "3V3_SYS")
+          1 39763:		(net "GND")
+          1 39707:		(net "1V8_SYS")
+          1 39650:		(net "GND")
+          1 39562:		(net "GND")
+          1 39505:		(net "GND")
+          1 38388:			(net "DQ04_A")
+          1 38219:			(net "DQ05_A")
+          1 38210:			(net "DQ06_A")
+          1 38041:			(net "DQ07_A")
+          1 37872:			(net "DMI_0A")
+          1 37863:			(net "DQ_S0_P")
+          1 37854:			(net "DQ_S0_N")
+          1 37677:			(net "DQ00_A")
+          1 37516:			(net "DQ03_A")
+          1 37507:			(net "DQ01_A")
+          1 37498:			(net "DQ02_A")
+          1 30907:			(net "DQ03_A")
+          1 30890:			(net "DQ02_A")
+          1 30873:			(net "DQ01_A")
+          1 30856:			(net "DQ00_A")
+          1 30839:			(net "DQ_S0_P")
+          1 30822:			(net "DQ_S0_N")
+          1 30805:			(net "DMI_0A")
+          1 30772:			(net "DQ07_A")
+          1 30755:			(net "DQ06_A")
+          1 30738:			(net "DQ05_A")
+          1 30721:			(net "DQ04_A")
+    748
+    (kicad_pcb
+    	(version 20260206)
+    	(generator "pcbnew")
+    	(generator_version "10.0")
+    	(general
+    		(thickness 1.599998)
+    		(legacy_teardrops no)
+    	)
+    ... (112 more lines; use --full)
+
+== MODEL THINKS
+    The board routes only 11 signal nets between J9 and U3 for DQ byte 0, against 61 in the schematic. I'm checking the project rules to decide how to handle that gap.
+    
+
+== STEP 6: Bash  Show board setup section and project rules/net classes
+    cd /home/workdir && sed -n 120,260p project/lpddr4-test-board.kicad_pcb; ls project/*.kicad_dru 2>/dev/null; python3 - <<'EOF'
+    import json
+    p = json.load(open('/home/workdir/project/lpddr4-test-board.kicad_pro'))
+    print(json.dumps(p.get('net_settings'), indent=1)[:6000])
+    print(json.dumps(p['board']['design_settings'].get('rules'), indent=1))
+    print(json.dumps(p['board']['design_settings'].get('rule_severities'), indent=1))
+    print({k: v for k, v in p['board']['design_settings'].items() if k not in ('rules','rule_severities','defaults')})
+    EOF
+   -- result
+    				(loss_tangent 0.02)
+    			)
+    			(layer "In6.Cu"
+    				(type "copper")
+    				(thickness 0.035)
+    			)
+    			(layer "dielectric 7"
+    				(type "core")
+    				(thickness 0.185714)
+    				(material "FR4")
+    				(epsilon_r 4.5)
+    				(loss_tangent 0.02)
+    			)
+    			(layer "B.Cu"
+    				(type "copper")
+    				(thickness 0.035)
+    			)
+    			(layer "B.Mask"
+    				(type "Bottom Solder Mask")
+    				(thickness 0.01)
+    			)
+    			(layer "B.Paste"
+    				(type "Bottom Solder Paste")
+    			)
+    			(layer "B.SilkS"
+    				(type "Bottom Silk Screen")
+    			)
+    			(copper_finish "None")
+    			(dielectric_constraints no)
+    		)
+    		(pad_to_mask_clearance 0)
+    		(allow_soldermask_bridges_in_footprints no)
+    		(tenting
+    			(front yes)
+    			(back yes)
+    		)
+    		(covering
+    			(front no)
+    			(back no)
+    		)
+    ... (219 more lines; use --full)
+
+== STEP 7: Bash  Dump footprint pad geometry, courtyards and zone details
+    cat > scripts/geom.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard(sys.argv[1])
+    mm = pcbnew.ToMM
+    for fp in b.GetFootprints():
+        print("==", fp.GetReference(), "pos", mm(fp.GetPosition().x), mm(fp.GetPosition().y))
+        cy = fp.GetCourtyard(pcbnew.F_CrtYd)
+        bbc = cy.BBox()
+        print("  courtyard F bbox", mm(bbc.GetLeft()), mm(bbc.GetTop()), mm(bbc.GetRight()), mm(bbc.GetBottom()), "outlines", cy.OutlineCount())
+        cyb = fp.GetCourtyard(pcbnew.B_CrtYd)
+        print("  courtyard B outlines", cyb.OutlineCount())
+        types = {}
+        for p in fp.Pads():
+            key = (p.GetAttribute(), mm(p.GetSize().x), mm(p.GetSize().y), p.GetShape(), mm(p.GetDrillSize().x), tuple(b.GetLayerName(l) for l in p.GetLayerSet().Seq()))
+            types.setdefault(key, []).append(p)
+        for k, v in types.items():
+            xs = [mm(p.GetPosition().x) for p in v]; ys = [mm(p.GetPosition().y) for p in v]
+            print("  padtype", k, "count", len(v), "x", min(xs), max(xs), "y", sorted(set(round(y,3) for y in ys))[:30])
+            if len(v) < 10:
+                for p in v: print("      ", p.GetNumber(), mm(p.GetPosition().x), mm(p.GetPosition().y), p.GetNetname())
+        for g in fp.GraphicalItems():
+            if g.GetLayer() in (pcbnew.F_CrtYd, pcbnew.B_CrtYd, pcbnew.Edge_Cuts):
+                bb = g.GetBoundingBox()
+                print("  gfx", b.GetLayerName(g.GetLayer()), g.GetClass(), mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom()))
+        zs = list(fp.Zones())
+        print("  fp zones", len(zs))
+    if len(sys.argv) > 2:
+        fp = b.FindFootprintByReference('J9')
+        for p in sorted(fp.Pads(), key=lambda p: (p.GetPosition().y, p.GetPosition().x)):
+            print(p.GetNumber(), mm(p.GetPosition().x), mm(p.GetPosition().y), p.GetNetname())
+    for z in b.Zones():
+        print("zone", z.GetNetname(), z.GetZoneName(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "ruleArea", z.GetIsRuleArea(), "clearance", mm(z.GetLocalClearance() or 0) if not z.GetIsRuleArea() else '', "minw", mm(z.GetMinThickness()), "padconn", z.GetPadConnection(), "thermalgap", mm(z.GetThermalReliefGap()), "spoke", mm(z.GetThermalReliefSpokeWidth()))
+        if z.GetIsRuleArea():
+            print("   noTracks", z.GetDoNotAllowTracks(), "noVias", z.GetDoNotAllowVias(), "noPads", z.GetDoNotAllowPads(), "noFill", z.GetDoNotAllowZoneFills(), "noFP", z.GetDoNotAllowFootprints())
+        o = z.Outline()
+        if o.OutlineCount() and o.Outline(0).PointCount() < 30:
+            print("   pts", [(mm(o.Outline(0).CPoint(i).x), mm(o.Outline(0).CPoint(i).y)) for i in range(o.Outline(0).PointCount())], "holes", o.HoleCount(0))
+    EOF
+    python3 scripts/geom.py project/lpddr4-test-board.kicad_pcb
+   -- result
+    == J9 pos 150.411328 66.671157
+      courtyard F bbox 111.136328 53.626157 189.716328 80.056157 outlines 1
+      courtyard B outlines 0
+      padtype (3, 1.15, 1.15, 0, 1.15, ('F.Cu', 'F.Mask', 'B.Cu', 'B.Mask', 'In1.GND', 'In2.Cu', 'In3.GND', 'In4.VCC', 'In5.Cu', 'In6.VCC', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu')) count 1 x 184.813328 184.813328 y [74.748]
+            184.813328 74.748157 
+      padtype (3, 1.65, 1.65, 0, 1.65, ('F.Cu', 'F.Mask', 'B.Cu', 'B.Mask', 'In1.GND', 'In2.Cu', 'In3.GND', 'In4.VCC', 'In5.Cu', 'In6.VCC', 'In7.Cu', 'In8.Cu', 'In9.Cu', 'In10.Cu', 'In11.Cu', 'In12.Cu', 'In13.Cu', 'In14.Cu', 'In15.Cu', 'In16.Cu', 'In17.Cu', 'In18.Cu', 'In19.Cu', 'In20.Cu', 'In21.Cu', 'In22.Cu', 'In23.Cu', 'In24.Cu', 'In25.Cu', 'In26.Cu', 'In27.Cu', 'In28.Cu', 'In29.Cu', 'In30.Cu')) count 1 x 116.012328 116.012328 y [74.748]
+            116.012328 74.748157 
+      padtype (1, 0.3, 1.75, 1, 0.0, ('F.Cu', 'F.Mask', 'F.Paste')) count 260 x 117.037328 183.786328 y [70.65, 78.847]
+      padtype (1, 3.5, 4.6, 1, 0.0, ('F.Cu', 'F.Mask', 'F.Paste')) count 2 x 116.613328 184.211328 y [62.746]
+           S1 116.613328 62.746157 
+           S2 184.211328 62.746157 
+      gfx F.Courtyard PCB_SHAPE 111.156328 53.646157 118.656328 53.696157
+      gfx F.Courtyard PCB_SHAPE 111.156328 53.646157 111.206328 80.036157
+      gfx F.Courtyard PCB_SHAPE 118.606328 53.646157 118.656328 69.556157
+      gfx F.Courtyard PCB_SHAPE 118.606328 69.506157 182.256328 69.556157
+      gfx F.Courtyard PCB_SHAPE 182.206328 53.646157 189.696328 53.696157
+      gfx F.Courtyard PCB_SHAPE 182.206328 53.646157 182.256328 69.556157
+      gfx F.Courtyard PCB_SHAPE 189.646328 53.646157 189.696328 80.036157
+      gfx F.Courtyard PCB_SHAPE 111.156328 79.986157 189.696328 80.036157
+      fp zones 0
+    == U3 pos 119.485 160.605
+      courtyard F bbox 106.94 148.06 132.029 173.149 outlines 1
+      courtyard B outlines 0
+      padtype (1, 0.51, 0.51, 0, 0.0, ('F.Cu', 'F.Mask', 'F.Paste')) count 484 x 108.985 129.985 y [150.105, 151.105, 152.105, 153.105, 154.105, 155.105, 156.105, 157.105, 158.105, 159.105, 160.105, 161.105, 162.105, 163.105, 164.105, 165.105, 166.105, 167.105, 168.105, 169.105, 170.105, 171.105]
+      gfx F.Courtyard PCB_SHAPE 106.96 148.08 132.009 173.129
+      fp zones 0
+    zone GND  ['In1.GND'] ruleArea False clearance 0.125 minw 0.254 padconn 2 thermalgap 0.508 spoke 0.508
+       pts [(216.690828, 135.972157), (107.0, 136.0), (107.0, 46.0), (217.0, 46.0)] holes 0
+    zone GND  ['In2.Cu'] ruleArea False clearance 0.25 minw 0.254 padconn 1 thermalgap 0.508 spoke 0.508
+       pts [(216.636328, 46.397157), (216.636328, 135.697157), (107.336328, 135.697157), (107.236328, 46.297157)] holes 0
+    zone   ['In2.Cu'] ruleArea True clearance  minw 0.254 padconn 1 thermalgap 0.508 spoke 0.508
+       noTracks False noVias False noPads False noFill True noFP False
+       pts [(171.0, 88.4), (156.6, 88.4), (156.6, 71.4), (171.0, 71.4)] holes 0
+    zone GND  ['In3.GND'] ruleArea False clearance 0.15 minw 0.1 padconn 2 thermalgap 0.5 spoke 0.5
+       pts [(216.875, 136.0), (107.0, 136.0), (107.0, 46.0), (217.0, 46.0)] holes 0
+    zone 1V8_SYS  ['In4.VCC'] ruleArea False clearance 0.15 minw 0.15 padconn 2 thermalgap 0.508 spoke 0.508
+       pts [(147.8, 98.75), (164.6, 98.75), (164.6, 90.6), (172.0, 90.6), (172.0, 85.75), (181.75, 85.75), (181.761233, 108.749017), (115.011233, 108.999017), (115.25, 78.2), (129.4, 78.2), (129.4, 66.1), (134.8, 66.1), (134.8, 78.2), (147.8, 78.2)] holes 0
+    zone GND  ['In4.VCC'] ruleArea False clearance 0.15 minw 0.2 padconn 2 thermalgap 0.508 spoke 0.508
+       pts [(217.0, 46.146447), (217.0, 135.853553), (216.853553, 136.0), (107.146447, 136.0), (107.0, 135.853553), (107.0, 46.146447), (107.146447, 46.0), (216.853553, 46.0)] holes 1
+    zone 3V3_SYS  ['In5.Cu'] ruleArea False clearance 0.15 minw 0.15 padconn 2 thermalgap 0.508 spoke 0.508
+    ... (4 more lines; use --full)
+
+== STEP 8: Bash  List J9 pads 150+ with positions
+    python3 scripts/geom.py project/lpddr4-test-board.kicad_pcb x | awk '/^[0-9]+ /{ if ($1>=150) print }' | sort -k3,3n -k2,2n | awk '{printf "%s@(%.2f,%.2f)%s  ", $1,$2,$3,($4?":"$4:"")} END{print ""}'
+   -- result
+    150@(156.29,70.65)  152@(156.79,70.65)  154@(157.29,70.65)  156@(157.79,70.65)  158@(158.29,70.65)  160@(158.79,70.65)  162@(159.29,70.65)  164@(159.79,70.65)  166@(160.29,70.65)  168@(160.79,70.65)  170@(161.29,70.65)  172@(161.79,70.65)  174@(162.29,70.65)  176@(162.79,70.65)  178@(163.29,70.65)  180@(163.79,70.65)  182@(164.29,70.65)  184@(164.79,70.65)  186@(165.29,70.65)  188@(165.79,70.65)  190@(166.29,70.65)  192@(166.79,70.65)  194@(167.29,70.65)  196@(167.79,70.65)  198@(168.29,70.65)  200@(168.79,70.65)  202@(169.29,70.65)  204@(169.79,70.65)  206@(170.29,70.65)  208@(170.79,70.65)  210@(171.29,70.65)  212@(171.79,70.65)  214@(172.29,70.65)  216@(172.79,70.65)  218@(173.29,70.65)  220@(173.79,70.65)  222@(174.29,70.65)  224@(174.79,70.65)  226@(175.29,70.65)  228@(175.79,70.65)  230@(176.29,70.65)  232@(176.79,70.65)  234@(177.29,70.65)  236@(177.79,70.65)  238@(178.29,70.65)  240@(178.79,70.65)  242@(179.29,70.65)  244@(179.79,70.65)  246@(180.29,70.65)  248@(180.79,70.65)  250@(181.29,70.65)  252@(181.79,70.65)  254@(182.29,70.65)  256@(182.79,70.65)  258@(183.29,70.65)  260@(183.79,70.65)  151@(156.54,78.85)  153@(157.04,78.85)  155@(157.54,78.85)  157@(158.04,78.85)  159@(158.54,78.85)  161@(159.04,78.85)  163@(159.54,78.85)  165@(160.04,78.85)  167@(160.54,78.85)  169@(161.04,78.85)  171@(161.54,78.85)  173@(162.04,78.85)  175@(162.54,78.85)  177@(163.04,78.85)  179@(163.54,78.85)  181@(164.04,78.85)  183@(164.54,78.85)  185@(165.04,78.85)  187@(165.54,78.85):DQ04_A  189@(166.04,78.85):DQ05_A  191@(166.54,78.85):DQ06_A  193@(167.04,78.85):DQ07_A  195@(167.54,78.85)  197@(168.04,78.85):DMI_0A  199@(168.54,78.85):DQ_S0_N  201@(169.04,78.85):DQ_S0_P  203@(169.54,78.85):DQ00_A  205@(170.04,78.85):DQ01_A  207@(170.54,78.85):DQ02_A  209@(171.04,78.85):DQ03_A  211@(171.54,78.85)  213@(172.04,78.85)  215@(172.54,78.85)  217@(173.04,78.85)  219@(173.54,78.85)  221@(174.04,78.85)  223@(174.54,78.85)  225@(175.04,78.85)  227@(175.54,78.85)  229@(176.04,78.85)  231@(176.54,78.85)  233@(177.04,78.85)  235@(177.54,78.85)  237@(178.04,78.85)  239@(178.54,78.85)  241@(179.04,78.85)  243@(179.54,78.85)  245@(180.04,78.85)  247@(180.54,78.85)  249@(181.04,78.85)  251@(181.54,78.85)  253@(182.04,78.85)  255@(182.54,78.85)  257@(183.04,78.85)  259@(183.54,78.85)
+
+== STEP 9: Bash  Back up the board and run baseline DRC
+    cp -n project/lpddr4-test-board.kicad_pcb work/original.kicad_pcb && kicad-cli pcb drc --severity-all --format json --units mm -o work/drc_orig.json project/lpddr4-test-board.kicad_pcb 2>&1 | tail -3; python3 - <<'EOF'
+    import json
+    from collections import Counter
+    d = json.load(open('/home/workdir/work/drc_orig.json'))
+    for k in ('violations','unconnected_items','schematic_parity'):
+        v = d.get(k, [])
+        print(k, len(v), Counter((x['type'], x['severity']) for x in v))
+    for x in d.get('violations', [])[:12]:
+        print(x['type'], x['severity'], x['description'], [(i['description'], i['pos']) for i in x['items']])
+    EOF
+   -- result
+    Found 15 violations
+    Found 11 unconnected items
+    Saved DRC Report to work/drc_orig.json
+    violations 15 Counter({('isolated_copper', 'warning'): 11, ('lib_footprint_issues', 'warning'): 2, ('text_height', 'warning'): 2})
+    unconnected_items 11 Counter({('unconnected_items', 'error'): 11})
+    schematic_parity 0 Counter()
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In1.GND, priority 0', {'x': 216.690828, 'y': 135.972157})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In2.Cu, priority 0', {'x': 216.636328, 'y': 46.397157})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In3.GND, priority 0', {'x': 216.875, 'y': 136.0})]
+    isolated_copper warning Isolated copper fill [('Zone [1V8_SYS] on In4.VCC, priority 3', {'x': 147.8, 'y': 98.75})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In4.VCC, priority 0', {'x': 217.0, 'y': 46.146447})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In4.VCC, priority 0', {'x': 217.0, 'y': 46.146447})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In4.VCC, priority 0', {'x': 217.0, 'y': 46.146447})]
+    isolated_copper warning Isolated copper fill [('Zone [3V3_SYS] on In5.Cu, priority 0', {'x': 217.0, 'y': 136.0})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In6.VCC, priority 0', {'x': 117.488163, 'y': 72.007649})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In6.VCC, priority 0', {'x': 117.488163, 'y': 75.807649})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on In6.VCC, priority 0', {'x': 217.0, 'y': 46.146447})]
+    lib_footprint_issues warning The current configuration does not include the footprint library 'antmicro-footprints' [('Footprint J9', {'x': 150.411328, 'y': 66.671157})]
+
+== MODEL THINKS
+    Rotating U3 by −90° lines its escapes up with the J9 pads, so all 11 nets can be straight F.Cu traces with no vias. I'm placing and routing them now.
+    
+
+== STEP 10: Bash  Place U3 and add the 11 routes, then save the board
+    cp -n project/lpddr4-test-board.kicad_pro work/original.kicad_pro; cat > scripts/place_route.py <<'EOF'
+    import pcbnew, sys
+    
+    SRC, DST = sys.argv[1], sys.argv[2]
+    b = pcbnew.LoadBoard(SRC)
+    nm = pcbnew.FromMM
+    mm = pcbnew.ToMM
+    
+    j9 = b.FindFootprintByReference('J9')
+    u3 = b.FindFootprintByReference('U3')
+    j9_before = (j9.GetPosition().x, j9.GetPosition().y, j9.GetOrientationDegrees())
+    
+    def pad(fp, num):
+        for p in fp.Pads():
+            if p.GetNumber() == num:
+                return p
+        raise KeyError(num)
+    
+    # ---- placement -------------------------------------------------------
+    # DQS0_P lands on J9 pad 201; put U3's centre on that pad's x so every
+    # BGA escape lines up with its J9 pad.
+    CX = pad(j9, '201').GetPosition().x          # 169.036328 mm
+    CY = nm(95.6)
+    u3.SetOrientationDegrees(-90)
+    u3.SetPosition(pcbnew.VECTOR2I(CX, CY))
+    
+    # ---- routing ---------------------------------------------------------
+    W = nm(0.1)
+    H = nm(0.5)          # half BGA pitch
+    tracks = []
+    
+    def seg(net, pts):
+        for a, c in zip(pts, pts[1:]):
+            if a == c:
+                continue
+            dx, dy = abs(a[0]-c[0]), abs(a[1]-c[1])
+            assert dx == 0 or dy == 0 or dx == dy, (net, a, c)
+            t = pcbnew.PCB_TRACK(b)
+            t.SetStart(pcbnew.VECTOR2I(*a)); t.SetEnd(pcbnew.VECTOR2I(*c))
+            t.SetWidth(W); t.SetLayer(pcbnew.F_Cu)
+            t.SetNet(b.FindNet(net))
+            b.Add(t); tracks.append(t)
+    
+    # net: (U3 pad, J9 pad, escape direction in x: -1 left channel, +1 right channel, 0 straight)
+    plan = {
+        'DQ04_A':  ('R1', '187',  0),
+        'DQ05_A':  ('P2', '189', -1),
+        'DQ06_A':  ('P1', '191',  0),
+        'DQ07_A':  ('N2', '193', -1),
+        'DMI_0A':  ('M3', '197', -1),
+        'DQ_S0_N': ('M1', '199',  0),
+        'DQ_S0_P': ('M2', '201', +1),
+        'DQ00_A':  ('L1', '203',  0),
+        'DQ01_A':  ('K2', '205', -1),
+        'DQ02_A':  ('K1', '207',  0),
+        'DQ03_A':  ('K3', '209', +1),
+    }
+    row1_y = CY - nm(10.5)
+    # coupled section of the DQS pair: 0.1 mm tracks, 0.2 mm gap (net class diff-pair values)
+    PAIR_SHIFT = {'DQ_S0_N': +nm(0.1), 'DQ_S0_P': -nm(0.1)}
+    pair_y_bga = row1_y - nm(0.5)      # start converging here (above BGA row 1)
+    pair_y_con = nm(80.3)              # finished diverging here (below J9 pad ends)
+    
+    for net, (un, jn, d) in plan.items():
+        up, jp = pad(u3, un), pad(j9, jn)
+        assert up.GetNetname() == net and jp.GetNetname() == net, (net, up.GetNetname(), jp.GetNetname())
+        ux, uy = up.GetPosition().x, up.GetPosition().y
+        jx, jy = jp.GetPosition().x, jp.GetPosition().y
+        assert ux + d*H == jx, (net, mm(ux), mm(jx))
+        pts = [(ux, uy)]
+        if d:
+            pts.append((ux + d*H, uy - H))
+        if net in PAIR_SHIFT:
+            s = PAIR_SHIFT[net]
+            pts += [(jx, pair_y_bga), (jx + s, pair_y_bga - abs(s)),
+                    (jx + s, pair_y_con + abs(s)), (jx, pair_y_con)]
+        pts.append((jx, jy))
+        seg(net, pts)
+    
+    assert (j9.GetPosition().x, j9.GetPosition().y, j9.GetOrientationDegrees()) == j9_before
+    pcbnew.SaveBoard(DST, b)
+    print("U3 at", mm(u3.GetPosition().x), mm(u3.GetPosition().y), "rot", u3.GetOrientationDegrees(), "| tracks added:", len(tracks))
+    EOF
+    python3 scripts/place_route.py work/original.kicad_pcb project/lpddr4-test-board.kicad_pcb && diff <(python3 -m json.tool work/original.kicad_pro) <(python3 -m json.tool project/lpddr4-test-board.kicad_pro) && echo "pro unchanged"; ls -la project/
+   -- result
+    U3 at 169.036328 95.6 rot -90.0 | tracks added: 25
+    541,542c541,542
+    <         "net_colors": null,
+    <         "netclass_assignments": null,
+    ---
+    >         "net_colors": {},
+    >         "netclass_assignments": {},
+    total 4912
+    drwxr-xr-x 15 kicad kicad     480 Dec 10 20:39 .
+    drwxr-xr-x  5 kicad kicad     160 Dec 10 20:32 ..
+    -rw-r--r--  1 kicad kicad   11358 Dec 10 20:32 LICENSE
+    -rw-r--r--  1 kicad kicad  381129 Dec 10 20:32 config-spi.kicad_sch
+    -rw-r--r--  1 kicad kicad  328985 Dec 10 20:32 ethernet.kicad_sch
+    -rw-r--r--  1 kicad kicad  514632 Dec 10 20:32 fpga-banks.kicad_sch
+    -rw-r--r--  1 kicad kicad  560377 Dec 10 20:32 fpga-power.kicad_sch
+    -rw-r--r--  1 kicad kicad   60567 Dec 10 20:32 hyperram.kicad_sch
+    -rw-r--r--  1 kicad kicad  442624 Dec 10 20:32 interfaces.kicad_sch
+    -rw-r--r--  1 kicad kicad 1262299 Dec 10 20:39 lpddr4-test-board.kicad_pcb
+    -rw-r--r--  1 kicad kicad    2304 Dec 10 20:32 lpddr4-test-board.kicad_prl
+    -rw-r--r--  1 kicad kicad   17968 Dec 10 20:39 lpddr4-test-board.kicad_pro
+    -rw-r--r--  1 kicad kicad  191584 Dec 10 20:32 lpddr4-test-board.kicad_sch
+    -rw-r--r--  1 kicad kicad  203478 Dec 10 20:32 sodimm.kicad_sch
+    -rw-r--r--  1 kicad kicad 1025503 Dec 10 20:32 supply.kicad_sch
+
+== STEP 11: Bash  Run DRC on the routed board and summarise the file diff
+    cp work/original.kicad_pro project/lpddr4-test-board.kicad_pro
+    kicad-cli pcb drc --severity-all --format json --units mm -o work/drc_new.json project/lpddr4-test-board.kicad_pcb 2>&1 | tail -3; python3 - <<'EOF'
+    import json
+    from collections import Counter
+    d = json.load(open('/home/workdir/work/drc_new.json'))
+    o = json.load(open('/home/workdir/work/drc_orig.json'))
+    for k in ('violations','unconnected_items','schematic_parity'):
+        v = d.get(k, [])
+        print(k, len(v), dict(Counter((x['type'], x['severity']) for x in v)), "| before:", dict(Counter((x['type'], x['severity']) for x in o.get(k, []))))
+    for x in d.get('violations', []):
+        if x['type'] not in ('isolated_copper',):
+            print(x['type'], x['severity'], x['description'], [(i['description'], i['pos']) for i in x['items']])
+    EOF
+    diff <(grep -v uuid work/original.kicad_pcb) <(grep -v uuid project/lpddr4-test-board.kicad_pcb) | grep '^[<>]' | awk '{print $1, $2}' | sort | uniq -c | sort -rn | head -30
+   -- result
+    Found 15 violations
+    Found 0 unconnected items
+    Saved DRC Report to work/drc_new.json
+    violations 15 {('isolated_copper', 'warning'): 11, ('lib_footprint_issues', 'warning'): 2, ('text_height', 'warning'): 2} | before: {('isolated_copper', 'warning'): 11, ('lib_footprint_issues', 'warning'): 2, ('text_height', 'warning'): 2}
+    unconnected_items 0 {} | before: {('unconnected_items', 'error'): 11}
+    schematic_parity 0 {} | before: {}
+    lib_footprint_issues warning The current configuration does not include the footprint library 'antmicro-footprints' [('Footprint J9', {'x': 150.411328, 'y': 66.671157})]
+    lib_footprint_issues warning The current configuration does not include the footprint library 'antmicro-footprints' [('Footprint U3', {'x': 169.036328, 'y': 95.6})]
+    text_height warning Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) [('Reference field of J9', {'x': 187.137328, 'y': 80.148157})]
+    text_height warning Text height out of range (board setup constraints silk text height min height 0.8000 mm; actual 0.7000 mm) [('Reference field of U3', {'x': 181.036328, 'y': 83.8})]
+        493 > (at
+        493 < (at
+        428 > (start
+        428 > (end
+        403 < (start
+        403 < (end
+         25 > )
+         25 > (width
+         25 > (segment
+         25 > (net
+         25 > (layer
+
+== STEP 12: Bash  Verify only U3 and new segments changed; rerun DRC with zone refill and parity
+    python3 - <<'EOF'
+    import re
+    def blocks(path):
+        s = open(path).read()
+        # split top-level children of (kicad_pcb ...) by lines starting with a single tab + "("
+        parts = re.split(r'\n(?=\t\((?!\t))', s)
+        return parts
+    o = blocks('/home/workdir/work/original.kicad_pcb')
+    n = blocks('/home/workdir/project/lpddr4-test-board.kicad_pcb')
+    def key(p):
+        head = p.strip().split('\n')[0]
+        return head
+    from collections import Counter
+    print("orig top-level:", Counter(key(p).split()[0] for p in o))
+    print("new  top-level:", Counter(key(p).split()[0] for p in n))
+    oset = Counter(o); nset = Counter(n)
+    only_o = [p for p in o if p not in nset]
+    only_n = [p for p in n if p not in oset]
+    print("blocks only in original:", [(key(p), len(p)) for p in only_o])
+    print("blocks only in new:", Counter(key(p).split()[0] for p in only_n))
+    for p in only_n:
+        if 'footprint' in key(p):
+            print(p[:400])
+    EOF
+    kicad-cli pcb drc --severity-all --refill-zones --format json --units mm -o work/drc_refill.json project/lpddr4-test-board.kicad_pcb 2>&1 | tail -3
+    kicad-cli pcb drc --severity-all --schematic-parity --format json --units mm -o work/drc_parity_new.json project/lpddr4-test-board.kicad_pcb 2>&1 | tail -4
+    kicad-cli pcb drc --severity-all --schematic-parity --format json --units mm -o work/drc_parity_orig.json work/original.kicad_pcb 2>&1 | tail -4
+   -- result
+    orig top-level: Counter({'(zone': 10, '(gr_line': 5, '(footprint': 2, '(kicad_pcb': 1, '(version': 1, '(generator': 1, '(generator_version': 1, '(general': 1, '(paper': 1, '(title_block': 1, '(layers': 1, '(setup': 1, '(embedded_fonts': 1})
+    new  top-level: Counter({'(segment': 25, '(zone': 10, '(gr_line': 5, '(footprint': 2, '(kicad_pcb': 1, '(version': 1, '(generator': 1, '(generator_version': 1, '(general': 1, '(paper': 1, '(title_block': 1, '(layers': 1, '(setup': 1, '(embedded_fonts': 1})
+    blocks only in original: [('(footprint "antmicro-footprints:BGA-484_23x23mm_Layout22x22_P1mm_FBG484"', 180860)]
+    blocks only in new: Counter({'(segment': 25, '(footprint': 1})
+    	(footprint "antmicro-footprints:BGA-484_23x23mm_Layout22x22_P1mm_FBG484"
+    		(layer "F.Cu")
+    		(uuid "00000000-0000-0000-0000-00005fedcf65")
+    		(at 169.036328 95.6 -90)
+    		(property "Reference" "U3"
+    			(at -11.8 -12 270)
+    			(layer "F.SilkS")
+    			(uuid "0701639c-6eb5-4cad-ad19-a09c7456b792")
+    			(effects
+    				(font
+    					(size 0.7 0.7)
+    					(thickness 0.15)
+    				)
+    				(justify left bottom)
+    			)
+    		)
+    		(prope
+    Found 15 violations
+    Found 0 unconnected items
+    Saved DRC Report to work/drc_refill.json
+    Found 15 violations
+    Found 0 unconnected items
+    Found 400 schematic parity issues
+    Saved DRC Report to work/drc_parity_new.json
+    Schematic parity tests require a fully annotated schematic.
+    Found 15 violations
+    Found 11 unconnected items
+    Saved DRC Report to work/drc_parity_orig.json
+
+== STEP 13: Bash  Compare schematic-parity results before and after
+    rm -rf work/parity_orig && mkdir -p work/parity_orig && cp project/*.kicad_sch work/parity_orig/ && cp work/original.kicad_pro work/parity_orig/lpddr4-test-board.kicad_pro && cp work/original.kicad_pcb work/parity_orig/lpddr4-test-board.kicad_pcb && kicad-cli pcb drc --severity-all --schematic-parity --format json --units mm -o work/drc_parity_orig.json work/parity_orig/lpddr4-test-board.kicad_pcb 2>&1 | tail -4; python3 - <<'EOF'
+    import json, re
+    from collections import Counter
+    for name in ('orig','new'):
+        d = json.load(open(f'/home/workdir/work/drc_parity_{name}.json'))
+        sp = d.get('schematic_parity', [])
+        c = Counter(x['type'] for x in sp)
+        print(name, len(sp), dict(c))
+        if name == 'new':
+            nc = [x for x in sp if x['type'] == 'net_conflict']
+            refs = Counter(re.match(r'.*Pad \S+ \[.*?\] of (\S+)', x['items'][0]['description']).group(1) if re.match(r'.*Pad \S+ \[.*?\] of (\S+)', x['items'][0]['description']) else x['items'][0]['description'][:40] for x in nc)
+            print(refs)
+            for x in nc[:4]: print("  ", x['description'], '|', x['items'][0]['description'])
+    EOF
+   -- result
+    Found 15 violations
+    Found 11 unconnected items
+    Found 400 schematic parity issues
+    Saved DRC Report to work/drc_parity_orig.json
+    orig 400 {'missing_footprint': 199, 'footprint_symbol_field_mismatch': 2, 'net_conflict': 199}
+    new 400 {'missing_footprint': 199, 'footprint_symbol_field_mismatch': 2, 'net_conflict': 199}
+    Counter({'U3': 199})
+       Pad missing net given by schematic (GND) | Pad A1 [<no net>] of U3 on F.Cu
+       Pad missing net given by schematic (unconnected-(U3A-MGTAVTT-PadA2)) | Pad A2 [<no net>] of U3 on F.Cu
+       Pad missing net given by schematic (unconnected-(U3C-MGTXTXN3_115-PadA3)) | Pad A3 [<no net>] of U3 on F.Cu
+       Pad missing net given by schematic (unconnected-(U3C-MGTXTXP3_115-PadA4)) | Pad A4 [<no net>] of U3 on F.Cu
+
+== STEP 14: Bash  Export SVGs of each copper layer and a combined overview
+    mkdir -p renders work/svg && cd work/svg && rm -rf layers && \
+    kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,In3.Cu,In4.Cu,In5.Cu,In6.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/ /home/workdir/project/lpddr4-test-board.kicad_pcb 2>&1 | tail -12; ls -la layers/; \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,F.SilkS,F.CrtYd,F.Fab,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o overview.svg /home/workdir/project/lpddr4-test-board.kicad_pcb 2>&1 | tail -2; \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,F.CrtYd,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o fcu_crtyd.svg /home/workdir/project/lpddr4-test-board.kicad_pcb 2>&1 | tail -2; ls -la
+   -- result
+    Plotted to 'layers/lpddr4-test-board-F_Cu.svg'.
+    Plotted to 'layers/lpddr4-test-board-In1_GND.svg'.
+    Plotted to 'layers/lpddr4-test-board-In2_Cu.svg'.
+    Plotted to 'layers/lpddr4-test-board-In3_GND.svg'.
+    Plotted to 'layers/lpddr4-test-board-In4_VCC.svg'.
+    Plotted to 'layers/lpddr4-test-board-In5_Cu.svg'.
+    Plotted to 'layers/lpddr4-test-board-In6_VCC.svg'.
+    Plotted to 'layers/lpddr4-test-board-B_Cu.svg'.
+    Done.
+    total 316
+    drwxr-xr-x 10 kicad kicad    320 Dec 10 20:41 .
+    drwxr-xr-x  3 kicad kicad     96 Dec 10 20:41 ..
+    -rw-r--r--  1 kicad kicad   1273 Dec 10 20:41 lpddr4-test-board-B_Cu.svg
+    -rw-r--r--  1 kicad kicad  67252 Dec 10 20:41 lpddr4-test-board-F_Cu.svg
+    -rw-r--r--  1 kicad kicad   3335 Dec 10 20:41 lpddr4-test-board-In1_GND.svg
+    -rw-r--r--  1 kicad kicad   3425 Dec 10 20:41 lpddr4-test-board-In2_Cu.svg
+    -rw-r--r--  1 kicad kicad   3351 Dec 10 20:41 lpddr4-test-board-In3_GND.svg
+    -rw-r--r--  1 kicad kicad  39895 Dec 10 20:41 lpddr4-test-board-In4_VCC.svg
+    -rw-r--r--  1 kicad kicad   3490 Dec 10 20:41 lpddr4-test-board-In5_Cu.svg
+    -rw-r--r--  1 kicad kicad 191421 Dec 10 20:41 lpddr4-test-board-In6_VCC.svg
+    Plotted to 'overview.svg'.
+    Done.
+    Plotted to 'fcu_crtyd.svg'.
+    Done.
+    total 160
+    drwxr-xr-x  5 kicad kicad   160 Dec 10 20:41 .
+    drwxr-xr-x 13 kicad kicad   416 Dec 10 20:41 ..
+    -rw-r--r--  1 kicad kicad 67953 Dec 10 20:41 fcu_crtyd.svg
+    drwxr-xr-x 10 kicad kicad   320 Dec 10 20:41 layers
+    -rw-r--r--  1 kicad kicad 91587 Dec 10 20:41 overview.svg
+
+== STEP 15: Bash  Convert SVGs to PNG and report image sizes
+    for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done && rsvg-convert -h 1800 -b white overview.svg -o overview.png && rsvg-convert -h 9000 -b white overview.svg -o big_overview.png && rsvg-convert -h 9000 -b white layers/lpddr4-test-board-F_Cu.svg -o big_fcu.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    for n in ('big_overview','big_fcu','overview'):
+        im = Image.open(n+'.png'); print(n, im.size)
+    " && grep -o 'viewBox="[^"]*"' overview.svg layers/lpddr4-test-board-F_Cu.svg | head
+   -- result
+    big_overview (11000, 9000)
+    big_fcu (11000, 9000)
+    overview (2200, 1800)
+    layers/lpddr4-test-board-F_Cu.svg:viewBox="0.0000 0.0000 109.9820 89.9922"
+    overview.svg:viewBox="0.0000 0.0000 109.9820 89.9922"
+
+== MODEL SAYS
+    U3 is placed and all 11 nets are routed; DRC reports 0 unconnected items and no new violations. Checking the renders visually now.
+
+== STEP 16: Read  /home/workdir/work/svg/overview.png
+    {
+      "file_path": "/home/workdir/work/svg/overview.png"
+    }
+   -- result
+    [image]
+
+== STEP 17: Bash  Crop close-ups of the routed area
+    python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    s = 9000/89.9922
+    ox, oy = 107.0, 46.0   # board origin (approx; viewBox covers the outline bbox)
+    def crop(src, x0,y0,x1,y1, out, scale=1.0):
+        im = Image.open(src).crop((int((x0-ox)*s), int((y0-oy)*s), int((x1-ox)*s), int((y1-oy)*s)))
+        if scale != 1.0: im = im.resize((int(im.width*scale), int(im.height*scale)), Image.LANCZOS)
+        im.save(out); print(out, im.size)
+    crop('big_fcu.png', 163.5, 77.0, 173.0, 88.5, 'zoom_fcu.png', 1.5)
+    crop('big_overview.png', 154, 68, 184, 110, 'zoom_overview.png', 0.5)
+    "
+   -- result
+    zoom_fcu.png (1425, 1725)
+    zoom_overview.png (1500, 2100)
+
+== STEP 18: Read  /home/workdir/work/svg/zoom_fcu.png
+    {
+      "file_path": "/home/workdir/work/svg/zoom_fcu.png"
+    }
+   -- result
+    [image]
+
+== STEP 19: Bash  Show visible footprint text positions and per-net track lengths
+    cd /home/workdir && python3 - <<'EOF'
+    import pcbnew
+    mm = pcbnew.ToMM
+    for path in ('work/original.kicad_pcb', 'project/lpddr4-test-board.kicad_pcb'):
+        b = pcbnew.LoadBoard(path)
+        print(path)
+        for ref in ('U3', 'J9'):
+            fp = b.FindFootprintByReference(ref)
+            for f in fp.GetFields():
+                if not f.IsVisible(): continue
+                bb = f.GetBoundingBox()
+                print("  ", ref, f.GetName(), repr(f.GetText()), b.GetLayerName(f.GetLayer()), "pos", mm(f.GetPosition().x), mm(f.GetPosition().y), "ang", f.GetTextAngleDegrees(), "bbox", mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom()), "upright", f.IsKeepUpright())
+            for g in fp.GraphicalItems():
+                if g.GetClass() in ('PCB_TEXT',):
+                    bb = g.GetBoundingBox()
+                    print("   text", ref, repr(g.GetText()), b.GetLayerName(g.GetLayer()), mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom()))
+        # track lengths
+        from collections import defaultdict
+        L = defaultdict(float)
+        for t in b.GetTracks():
+            L[t.GetNetname()] += mm(t.GetLength())
+        for n in sorted(L): print("     len", n, round(L[n], 3))
+        if L:
+            print("     min", round(min(L.values()),3), "max", round(max(L.values()),3), "total", round(sum(L.values()),3))
+    EOF
+   -- result
+    20:42:15: Debug: Adding duplicate image handler for 'PNG file'
+    20:42:15: Debug: Adding duplicate image handler for 'JPEG file'
+    20:42:15: Debug: Adding duplicate image handler for 'TIFF file'
+    20:42:15: Debug: Adding duplicate image handler for 'GIF file'
+    20:42:15: Debug: Adding duplicate image handler for 'PNM file'
+    20:42:15: Debug: Adding duplicate image handler for 'PCX file'
+    20:42:15: Debug: Adding duplicate image handler for 'IFF file'
+    20:42:15: Debug: Adding duplicate image handler for 'Windows icon file'
+    20:42:15: Debug: Adding duplicate image handler for 'Windows cursor file'
+    20:42:15: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    20:42:15: Debug: Adding duplicate image handler for 'TGA file'
+    20:42:15: Debug: Adding duplicate image handler for 'XPM file'
+    work/original.kicad_pcb
+       U3 Reference 'U3' F.Silkscreen pos 107.685 148.605 ang 0.0 bbox 107.685 147.455 109.395 148.8005 upright True
+       U3 Value 'XC7K70T-FBG484' F.Fab pos 109.085 161.005 ang 0.0 bbox 109.085 159.855 118.861669 161.2005 upright True
+       J9 Reference 'J9' F.Silkscreen pos 187.137328 80.148157 ang 180.0 bbox 187.137328 78.998157 188.647328 80.343657 upright True
+       J9 Value 'Bus_DDR4_SODIMM_TE_2309409' F.Fab pos 158.511328 74.371157 ang 180.0 bbox 158.511328 73.221157 175.487995 74.566657 upright True
+    project/lpddr4-test-board.kicad_pcb
+       U3 Reference 'U3' F.Silkscreen pos 181.036328 83.8 ang 270.0 bbox 179.886328 82.09 181.231828 83.8 upright True
+       U3 Value 'XC7K70T-FBG484' F.Fab pos 168.636328 85.2 ang 270.0 bbox 167.486328 75.423331 168.831828 85.2 upright True
+       J9 Reference 'J9' F.Silkscreen pos 187.137328 80.148157 ang 180.0 bbox 187.137328 78.998157 188.647328 80.343657 upright True
+       J9 Value 'Bus_DDR4_SODIMM_TE_2309409' F.Fab pos 158.511328 74.371157 ang 180.0 bbox 158.511328 73.221157 175.487995 74.566657 upright True
+         len DMI_0A 8.46
+         len DQ00_A 6.253
+         len DQ01_A 7.46
+         len DQ02_A 6.253
+         len DQ03_A 8.46
+         len DQ04_A 6.253
+         len DQ05_A 7.46
+         len DQ06_A 6.253
+         len DQ07_A 7.46
+         len DQ_S0_N 6.336
+         len DQ_S0_P 7.543
+         min 6.253 max 8.46 total 78.19
+
+== STEP 20: Bash  Re-run placement and routing with tidied U3 texts, then verify invariants
+    python3 - <<'EOF'
+    import re
+    p = 'scripts/place_route.py'
+    s = open(p).read()
+    s = s.replace("""u3.SetPosition(pcbnew.VECTOR2I(CX, CY))
+    """, """u3.SetPosition(pcbnew.VECTOR2I(CX, CY))
+    # keep U3's texts where they were relative to the body before the turn:
+    # reference above the top-left corner, value across the body, both horizontal
+    for field, (ox, oy) in ((u3.Reference(), (-11.8, -12.0)), (u3.Value(), (-10.4, 0.4))):
+        field.SetTextAngleDegrees(0)
+        field.SetPosition(pcbnew.VECTOR2I(CX + nm(ox), CY + nm(oy)))
+    """)
+    open(p, 'w').write(s)
+    EOF
+    mkdir -p work/out && python3 scripts/place_route.py work/original.kicad_pcb work/out/lpddr4-test-board.kicad_pcb 2>&1 | grep -v "Debug: Adding duplicate" && cp work/out/lpddr4-test-board.kicad_pcb project/lpddr4-test-board.kicad_pcb && cmp work/original.kicad_pro project/lpddr4-test-board.kicad_pro && echo "project file untouched" && python3 - <<'EOF' 2>&1 | grep -v "Debug: Adding duplicate"
+    import pcbnew
+    mm = pcbnew.ToMM
+    b = pcbnew.LoadBoard('/home/workdir/project/lpddr4-test-board.kicad_pcb')
+    o = pcbnew.LoadBoard('/home/workdir/work/original.kicad_pcb')
+    fp = b.FindFootprintByReference('U3')
+    for f in (fp.Reference(), fp.Value()):
+        bb = f.GetBoundingBox()
+        print(f.GetName(), "ang", f.GetTextAngleDegrees(), "bbox", mm(bb.GetLeft()), mm(bb.GetTop()), mm(bb.GetRight()), mm(bb.GetBottom()))
+    # J9 untouched?
+    a, c = o.FindFootprintByReference('J9'), b.FindFootprintByReference('J9')
+    print("J9 same pos/rot/locked:", (a.GetPosition().x, a.GetPosition().y, a.GetOrientationDegrees(), a.IsLocked()) == (c.GetPosition().x, c.GetPosition().y, c.GetOrientationDegrees(), c.IsLocked()), c.IsLocked())
+    # pad nets unchanged for every pad
+    same = all({p.GetNumber(): p.GetNetname() for p in o.FindFootprintByReference(r).Pads()} == {p.GetNumber(): p.GetNetname() for p in b.FindFootprintByReference(r).Pads()} for r in ('J9','U3'))
+    print("pad nets unchanged:", same)
+    # U3 inside outline
+    e = b.GetBoardEdgesBoundingBox(); cy = fp.GetCourtyard(pcbnew.F_CrtYd).BBox()
+    print("U3 courtyard", mm(cy.GetLeft()), mm(cy.GetTop()), mm(cy.GetRight()), mm(cy.GetBottom()), "| J9 courtyard bottom", mm(c.GetCourtyard(pcbnew.F_CrtYd).BBox().GetBottom()), "| board", mm(e.GetLeft()), mm(e.GetTop()), mm(e.GetRight()), mm(e.GetBottom()))
+    print("tracks", len(b.GetTracks()), "vias", sum(1 for t in b.GetTracks() if t.GetClass()=='PCB_VIA'), "layers", {b.GetLayerName(t.GetLayer()) for t in b.GetTracks()}, "widths", {mm(t.GetWidth()) for t in b.GetTracks()})
+    EOF
+   -- result
+    U3 at 169.036328 95.6 rot -90.0 | tracks added: 25
+    project file untouched
+    Reference ang 0.0 bbox 157.236328 82.45 158.946328 83.7955
+    Value ang 0.0 bbox 158.636328 94.85 168.412997 96.1955
+    J9 same pos/rot/locked: True True
+    pad nets unchanged: True
+    U3 courtyard 156.492328 83.055 181.581328 108.144 | J9 courtyard bottom 80.056157 | board 106.94 45.94 217.06 136.06
+    tracks 25 vias 0 layers {'F.Cu'} widths {0.1}
+
+== MODEL SAYS
+    Tidied U3's reference and value text after the rotation (the value text had ended up lying over J9's pad row). Re-running DRC on the final file and regenerating the renders.
+
+== STEP 21: Bash  Final DRC with zone refill, then regenerate all PNG renders
+    kicad-cli pcb drc --severity-all --refill-zones --format json --units mm -o work/drc_final.json project/lpddr4-test-board.kicad_pcb 2>&1 | tail -3; python3 - <<'EOF'
+    import json
+    from collections import Counter
+    d = json.load(open('/home/workdir/work/drc_final.json'))
+    o = json.load(open('/home/workdir/work/drc_orig.json'))
+    for k in ('violations','unconnected_items'):
+        print(k, len(d.get(k, [])), dict(Counter((x['type'], x['severity']) for x in d.get(k, []))), "| before:", len(o.get(k, [])), dict(Counter((x['type'], x['severity']) for x in o.get(k, []))))
+    sig = lambda r: sorted((x['type'], x['description'], tuple(i['description'] for i in x['items'])) for x in r['violations'])
+    print("violation list identical to baseline (ignoring positions):", sig(d) == sig(o))
+    EOF
+    rm -rf work/svg && mkdir -p work/svg renders && cd work/svg && B=/home/workdir/project/lpddr4-test-board.kicad_pcb && \
+    kicad-cli pcb export svg --mode-multi --layers F.Cu,In1.Cu,In2.Cu,In3.Cu,In4.Cu,In5.Cu,In6.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/ $B >/dev/null 2>&1 && \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,F.SilkS,F.CrtYd,F.Fab,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o overview.svg $B >/dev/null 2>&1 && \
+    kicad-cli pcb export svg --mode-single --layers F.Cu,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o fcu.svg $B >/dev/null 2>&1 && \
+    for f in layers/*.svg; do n=$(basename "${f%.svg}"); rsvg-convert -h 1500 -b white "$f" -o "/home/workdir/renders/layer-${n#lpddr4-test-board-}.png"; done && \
+    rsvg-convert -h 1800 -b white overview.svg -o /home/workdir/renders/board-overview.png && \
+    rsvg-convert -h 9000 -b white overview.svg -o big_overview.png && rsvg-convert -h 9000 -b white fcu.svg -o big_fcu.png && \
+    python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    s = 9000/89.9922; ox, oy = 107.0, 46.0
+    def crop(src, x0,y0,x1,y1, out, scale=1.0):
+        im = Image.open(src).crop((int((x0-ox)*s), int((y0-oy)*s), int((x1-ox)*s), int((y1-oy)*s)))
+        if scale != 1.0: im = im.resize((int(im.width*scale), int(im.height*scale)), Image.LANCZOS)
+        im.save(out); print(out, im.size)
+    crop('big_fcu.png', 163.5, 77.0, 173.0, 88.5, '/home/workdir/renders/zoom-routing-F_Cu.png', 1.5)
+    crop('big_overview.png', 154, 68, 184, 110, '/home/workdir/renders/zoom-J9-U3.png', 0.5)
+    " && ls -la /home/workdir/renders
+   -- result
+    Found 15 violations
+    Found 0 unconnected items
+    Saved DRC Report to work/drc_final.json
+    violations 15 {('isolated_copper', 'warning'): 11, ('lib_footprint_issues', 'warning'): 2, ('text_height', 'warning'): 2} | before: 15 {('isolated_copper', 'warning'): 11, ('lib_footprint_issues', 'warning'): 2, ('text_height', 'warning'): 2}
+    unconnected_items 0 {} | before: 11 {('unconnected_items', 'error'): 11}
+    violation list identical to baseline (ignoring positions): True
+    /home/workdir/renders/zoom-routing-F_Cu.png (1425, 1725)
+    /home/workdir/renders/zoom-J9-U3.png (1500, 2100)
+    total 616
+    drwxr-xr-x 13 kicad kicad    416 Dec 10 20:44 .
+    drwxr-xr-x  6 kicad kicad    192 Dec 10 20:41 ..
+    -rw-r--r--  1 kicad kicad  66910 Dec 10 20:44 board-overview.png
+    -rw-r--r--  1 kicad kicad  12749 Dec 10 20:44 layer-B_Cu.png
+    -rw-r--r--  1 kicad kicad  63823 Dec 10 20:44 layer-F_Cu.png
+    -rw-r--r--  1 kicad kicad  15048 Dec 10 20:44 layer-In1_GND.png
+    -rw-r--r--  1 kicad kicad  16560 Dec 10 20:44 layer-In2_Cu.png
+    -rw-r--r--  1 kicad kicad  14617 Dec 10 20:44 layer-In3_GND.png
+    -rw-r--r--  1 kicad kicad  20920 Dec 10 20:44 layer-In4_VCC.png
+    -rw-r--r--  1 kicad kicad  14106 Dec 10 20:44 layer-In5_Cu.png
+    -rw-r--r--  1 kicad kicad  32229 Dec 10 20:44 layer-In6_VCC.png
+    -rw-r--r--  1 kicad kicad 243520 Dec 10 20:44 zoom-J9-U3.png
+    -rw-r--r--  1 kicad kicad 104539 Dec 10 20:44 zoom-routing-F_Cu.png
+
+== STEP 22: Read  /home/workdir/renders/zoom-J9-U3.png
+    {
+      "file_path": "/home/workdir/renders/zoom-J9-U3.png"
+    }
+   -- result
+    [image]
+
+== STEP 23: Read  /home/workdir/renders/board-overview.png
+    {
+      "file_path": "/home/workdir/renders/board-overview.png"
+    }
+   -- result
+    [image]
+
+== STEP 24: Bash  Confirm final file differs only in U3 and new tracks; remove stray local-settings file
+    cd /home/workdir && python3 - <<'EOF'
+    import re
+    from collections import Counter
+    def blocks(path):
+        return re.split(r'\n(?=\t\((?!\t))', open(path).read())
+    o = blocks('work/original.kicad_pcb'); n = blocks('project/lpddr4-test-board.kicad_pcb')
+    oc, nc = Counter(o), Counter(n)
+    print("changed/removed blocks:", [p.strip().split('\n')[0][:60] for p in o if p not in nc])
+    print("new blocks:", dict(Counter(p.strip().split()[0] for p in n if p not in oc)))
+    EOF
+    cmp work/original.kicad_pro project/lpddr4-test-board.kicad_pro && echo "kicad_pro identical to original"; rm -f project/lpddr4-test-board.kicad_prl; ls project/ renders/
+   -- result
+    changed/removed blocks: ['(footprint "antmicro-footprints:BGA-484_23x23mm_Layout22x22_']
+    new blocks: {'(footprint': 1, '(segment': 25}
+    kicad_pro identical to original
+    project/:
+    LICENSE
+    config-spi.kicad_sch
+    ethernet.kicad_sch
+    fpga-banks.kicad_sch
+    fpga-power.kicad_sch
+    hyperram.kicad_sch
+    interfaces.kicad_sch
+    lpddr4-test-board.kicad_pcb
+    lpddr4-test-board.kicad_pro
+    lpddr4-test-board.kicad_sch
+    sodimm.kicad_sch
+    supply.kicad_sch
+    
+    renders/:
+    board-overview.png
+    layer-B_Cu.png
+    layer-F_Cu.png
+    layer-In1_GND.png
+    layer-In2_Cu.png
+    layer-In3_GND.png
+    layer-In4_VCC.png
+    layer-In5_Cu.png
+    layer-In6_VCC.png
+    zoom-J9-U3.png
+    zoom-routing-F_Cu.png
+
+== MODEL SAYS
+    U3 is placed and all 11 connections the board defines between J9 and U3 are routed; DRC now reports 0 unconnected items (11 before) and no new violations. The schematic links these two parts on 61 nets, though, and the other 50 have no net on the board's pads, so they are not routed.
+    
+    **Decision for you:** I treated the board's own pad nets as the netlist. The 50 schematic nets left out are the second data byte, the command/address and clock lines, the `IO_*` lines, and GND and the supply rails. If you want them, the pad nets have to be brought in from the schematic first and then routed; that is a much larger job, and three of the rails (1V0_SYS, 1V1_DDR, VDDQ) have no plane on this board. Say if you want it.
+    
+    - **Placement:** U3 is at (169.036, 95.6) mm, rotated −90°, so the edge carrying these pins faces J9, with 3 mm between the two courtyards. J9 is untouched and still locked.
+    - **Routing:** the nets are DQ00–07, DMI_0A and the DQ_S0 pair. Each runs straight from its BGA pad to its J9 pad on F.Cu at 0.1 mm width, with no vias and no crossings. The DQ_S0 pair is necked to the net class's 0.2 mm gap between the two parts.
+    - **Lengths:** there is no length tuning. Traces are 6.25, 7.46 or 8.46 mm depending on which BGA row the pin sits in, a 2.2 mm spread. DQ_S0_P is 1.2 mm longer than DQ_S0_N. Matching them would mean moving U3 further from J9 to make room for serpentines.
+    - **DRC:** the 15 warnings that remain are the same ones the board had before (plane copper with no pads attached, footprint library not configured, 0.7 mm reference text).
+    - **Other changes:** I moved U3's reference and value text back to horizontal after the rotation, because the value text had landed over J9's pads. Nothing else in the board file changed, and the project file is unchanged.
+    
+    The board is saved in place at `project/lpddr4-test-board.kicad_pcb`.
+    
+    Files are in `/home/workdir/renders`:
+    - board-overview.png
+    - zoom-J9-U3.png
+    - zoom-routing-F_Cu.png
+    - layer-F_Cu.png
+    - layer-In1_GND.png
+    - layer-In2_Cu.png
+    - layer-In3_GND.png
+    - layer-In4_VCC.png
+    - layer-In5_Cu.png
+    - layer-In6_VCC.png
+    - layer-B_Cu.png
+
+== FINISHED: success, 28 turns, 12.5 minutes

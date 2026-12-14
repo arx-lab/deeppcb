@@ -1,0 +1,1683 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `Thunderscope_Rev5.3.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 12 parts.
+    
+    One part, U22, is placed and locked: leave it where it is. The other 11 parts stand in rows below the board outline:
+    
+    C181, C182, C183, C184, C185, R123, R125, R127, TP49, TP50, TP51
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-opus-5-5, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== MODEL SAYS
+    I'll start by looking at the project and the board.
+
+== STEP 1: Bash  
+    ls -la project/ && ls ~/$CLAUDE_PROJECTS/-home-workdir/memory/ 2>/dev/null && cat ~/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md 2>/dev/null; which kicad-cli python3; python3 -c "import pcbnew; print(pcbnew.Version())"
+   -- result
+    total 15308
+    drwxr-xr-x 23 kicad kicad     736 Dec 10 10:48 .
+    drwxr-xr-x  3 kicad kicad      96 Dec 10 10:48 ..
+    -rw-r--r--  1 kicad kicad  326232 Dec 10 10:48 ACQ_FE_VREG.kicad_sch
+    -rw-r--r--  1 kicad kicad  180764 Dec 10 10:48 ADC.kicad_sch
+    -rw-r--r--  1 kicad kicad   81620 Dec 10 10:48 ADC_Driver.kicad_sch
+    -rw-r--r--  1 kicad kicad  354229 Dec 10 10:48 CON_PCIe_X4.kicad_sch
+    -rw-r--r--  1 kicad kicad  201617 Dec 10 10:48 FE.kicad_sch
+    -rw-r--r--  1 kicad kicad  894609 Dec 10 10:48 FE_Channel.kicad_sch
+    -rw-r--r--  1 kicad kicad  227903 Dec 10 10:48 FPGA.kicad_sch
+    -rw-r--r--  1 kicad kicad 1387158 Dec 10 10:48 FPGA_Bank_IO.kicad_sch
+    -rw-r--r--  1 kicad kicad 1719059 Dec 10 10:48 FPGA_CFG_MGT.kicad_sch
+    -rw-r--r--  1 kicad kicad 2486901 Dec 10 10:48 FPGA_PWR.kicad_sch
+    -rw-r--r--  1 kicad kicad  387910 Dec 10 10:48 FPGA_VREG.kicad_sch
+    -rw-r--r--  1 kicad kicad  289817 Dec 10 10:48 M2_KEY_M.kicad_sch
+    -rw-r--r--  1 kicad kicad 2049381 Dec 10 10:48 PLL.kicad_sch
+    -rw-r--r--  1 kicad kicad    2474 Dec 10 10:48 Sheet_Template.kicad_wks
+    -rw-r--r--  1 kicad kicad 4267660 Dec 10 10:48 Thunderscope_Rev5.3.kicad_pcb
+    -rw-r--r--  1 kicad kicad   22047 Dec 10 10:48 Thunderscope_Rev5.3.kicad_pro
+    -rw-r--r--  1 kicad kicad  114040 Dec 10 10:48 Thunderscope_Rev5.3.kicad_sch
+    drwxr-xr-x 63 kicad kicad    2016 Dec 10 10:48 Thunderscope_Rev5.3.pretty
+    -rw-r--r--  1 kicad kicad  643006 Dec 10 10:48 Thunderscope_Rev5.kicad_sym
+    -rw-r--r--  1 kicad kicad     147 Dec 10 10:48 fp-lib-table
+    -rw-r--r--  1 kicad kicad     149 Dec 10 10:48 sym-lib-table
+    /usr/bin/kicad-cli
+    /usr/bin/python3
+    10.0.8
+
+== MODEL SAYS
+    The memory directory is empty, and pcbnew's Python API is available (10.0.8). Let me look at the board's contents.
+
+== STEP 2: Bash  
+    cd /home/workdir/project && cat > /tmp/inspect.py <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('Thunderscope_Rev5.3.kicad_pcb')
+    print("copper layers", b.GetCopperLayerCount())
+    for lid in b.GetEnabledLayers().CuStack():
+        print(lid, b.GetLayerName(lid))
+    bb = b.GetBoardEdgesBoundingBox()
+    print("edge bbox mm", bb.GetX()/1e6, bb.GetY()/1e6, bb.GetWidth()/1e6, bb.GetHeight()/1e6)
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        print(fp.GetReference(), fp.GetValue(), fp.GetFPID().GetLibItemName(), p.x/1e6, p.y/1e6, fp.GetOrientationDegrees(), b.GetLayerName(fp.GetLayer()), "locked" if fp.IsLocked() else "")
+        for pad in fp.Pads():
+            pp = pad.GetPosition()
+            print("   pad", pad.GetNumber(), pad.GetNetname(), pp.x/1e6, pp.y/1e6, pad.GetSize().x/1e6, pad.GetSize().y/1e6, pad.GetAttribute(), pad.GetDrillSize().x/1e6)
+    print("zones")
+    for z in b.Zones():
+        zb = z.GetBoundingBox()
+        print(z.GetNetname(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], zb.GetX()/1e6, zb.GetY()/1e6, zb.GetWidth()/1e6, zb.GetHeight()/1e6, "filled" if z.IsFilled() else "", z.GetIsRuleArea(), z.GetLocalClearance(), z.GetMinThickness()/1e6, z.GetAssignedPriority())
+    print("tracks", len(b.GetTracks()))
+    print("drawings", len(b.GetDrawings()))
+    for d in b.GetDrawings():
+        print(d.GetClass(), b.GetLayerName(d.GetLayer()), d.GetBoundingBox().GetX()/1e6, d.GetBoundingBox().GetY()/1e6, d.GetBoundingBox().GetWidth()/1e6, d.GetBoundingBox().GetHeight()/1e6)
+    print("nets", b.GetNetCount())
+    EOF
+    python3 /tmp/inspect.py 2>&1 | head -150
+   -- result
+    10:49:18: Font 'Consolas' not found; substituting 'DejaVu Sans Mono Book'.
+    copper layers 6
+    0 Top Layer
+    4 Int1 (GND)
+    6 Int2 (Sign)
+    8 Int3 (Sign)
+    10 Int4 (GND)
+    2 Bottom Layer
+    edge bbox mm 86.976095 53.2786 122.55 103.55
+    C185 100nF GEN_C_0402 106.331095 169.3736 0.0 Top Layer 
+       pad 1 GND 105.871095 169.3736 0.64 0.64 1 0.0
+       pad 2 Net-(U22-NR{slash}SS) 106.791095 169.3736 0.64 0.64 1 0.0
+    U22 TPS7A9101 TI_WSON10_DSK0010A 154.101095 120.9536 -90.0 Top Layer locked
+       pad 1 +1V2_MGT 155.101095 119.8036 0.25 0.6 1 0.0
+       pad 2 +1V2_MGT 154.601095 119.8036 0.25 0.6 1 0.0
+       pad 3 Net-(U22-FB) 154.101095 119.8036 0.25 0.6 1 0.0
+       pad 4 GND 153.601095 119.8036 0.25 0.6 1 0.0
+       pad 5  153.101095 119.8036 0.25 0.6 1 0.0
+       pad 6 /FPGA/FPGA Voltage Regs/+1V8_R_LDO 153.101095 122.1036 0.25 0.6 1 0.0
+       pad 7  153.601095 122.1036 0.25 0.6 1 0.0
+       pad 8 Net-(U22-NR{slash}SS) 154.101095 122.1036 0.25 0.6 1 0.0
+       pad 9 /FPGA/FPGA Voltage Regs/+1V8_R_LDO 154.601095 122.1036 0.25 0.6 1 0.0
+       pad 10 /FPGA/FPGA Voltage Regs/+1V8_R_LDO 155.101095 122.1036 0.25 0.6 1 0.0
+       pad 11 GND 154.101095 120.9536 2.0 1.2 1 0.0
+    R127 2K GEN_R_0402 117.826095 169.3486 0.0 Top Layer 
+       pad 1 Net-(U22-FB) 117.376105 169.3486 0.6 0.6 1 0.0
+       pad 2 GND 118.276105 169.3486 0.6 0.6 1 0.0
+    C184 10uF GEN_C_0603 102.291095 169.62361 0.0 Top Layer 
+       pad 1 GND 101.566095 169.62361 0.95 1.05 1 0.0
+       pad 2 +1V2_MGT 103.016095 169.62361 0.95 1.05 1 0.0
+    TP49 PCB GEN_TP_PCB 121.038543 169.576133 0.0 Top Layer 
+       pad 1 /FPGA/FPGA Voltage Regs/+1V8_R_LDO 121.038543 169.576133 1.0 1.0 1 0.0
+    TP50 PCB GEN_TP_PCB 124.025988 169.576133 0.0 Top Layer 
+       pad 1 +1V2_MGT 124.025988 169.576133 1.0 1.0 1 0.0
+    C182 10uF GEN_C_0603 93.111095 169.62361 0.0 Top Layer 
+       pad 1 GND 92.386095 169.62361 0.95 1.05 1 0.0
+       pad 2 /FPGA/FPGA Voltage Regs/+1V8_R_LDO 93.836095 169.62361 0.95 1.05 1 0.0
+    TP51 PCB GEN_TP_PCB 127.013433 169.576133 0.0 Top Layer 
+       pad 1 +1V8 127.013433 169.576133 1.0 1.0 1 0.0
+    C181 10uF GEN_C_0603 88.521095 169.62361 0.0 Top Layer 
+    ... (110 more lines; use --full)
+
+== MODEL SAYS
+    The board has many keepout (rule) areas plus GND planes. Let me see the rest of the zone list, the design rules, and which zones carry nets.
+
+== STEP 3: Bash  
+    python3 /tmp/inspect.py 2>&1 | sed -n '150,400p' | grep -v "^ \['Int1 (GND)', 'Int2 (Sign)'\]" | head -120; echo; python3 /tmp/inspect.py 2>/dev/null | grep -c "True 0"
+   -- result
+    +5V ['Int2 (Sign)'] 122.551095 57.8036 60.439658 82.125 filled False 127000 0.127 77
+    GND ['Int2 (Sign)'] 87.001095 57.8036 45.475 92.0 filled False 127000 0.127 1
+    +VUSB ['Int2 (Sign)'] 91.751095 57.8036 117.75 86.0 filled False 127000 0.127 76
+     ['Int2 (Sign)'] 132.001095 149.2036 34.3 5.6  True 0 0.25 0
+     ['Int3 (Sign)'] 157.226095 97.0036 12.2 19.7  True 0 0.25 0
+     ['Int3 (Sign)'] 132.001095 149.2036 34.3 5.6  True 0 0.25 0
+     ['Int3 (Sign)'] 169.426095 97.8036 20.9 9.3  True 0 0.25 0
+    GND ['Int3 (Sign)'] 87.001095 57.8036 73.839578 92.0 filled False 127000 0.127 0
+     ['Int3 (Sign)'] 164.326095 121.3661 5.675 3.1875  True 0 0.127 0
+     ['Int3 (Sign)'] 169.288688 124.092045 7.323962 5.310665  True 0 0.127 0
+     ['Int3 (Sign)'] 156.551095 129.0536 35.6 10.375  True 0 0.127 0
+    GND ['Int3 (Sign)'] 131.365101 57.8036 78.135994 91.4 filled False 127000 0.127 0
+     ['Int4 (GND)'] 132.001095 149.2036 34.3 5.6  True 0 0.25 0
+    GND ['Int4 (GND)'] 87.001095 57.8036 122.5 92.0 filled False 127000 0.127 0
+    tracks 0
+    drawings 67
+    PCB_SHAPE Board Outline 86.976095 53.2786 0.05 103.55
+    PCB_SHAPE Board Outline 86.976095 53.2786 109.55 0.05
+    PCB_SHAPE Board Outline 86.976095 156.7786 41.4 0.05
+    PCB_SHAPE Board Outline 90.976095 150.2786 7.05 0.05
+    PCB_SHAPE Board Outline 90.4761 150.2786 0.549995 1.05
+    PCB_SHAPE Board Outline 95.576095 56.2786 29.249995 0.05
+    PCB_SHAPE Board Outline 95.0761 56.2786 0.549995 1.05
+    PCB_SHAPE Board Outline 97.976095 150.2786 0.550005 1.05
+    PCB_SHAPE Board Outline 90.976095 151.2786 7.05 0.05
+    PCB_SHAPE Board Outline 101.976095 142.02863 0.549993 0.549967
+    PCB_SHAPE Board Outline 101.976095 142.5286 0.05 7.800003
+    PCB_SHAPE Board Outline 102.476105 142.0286 6.463749 0.050006
+    PCB_SHAPE Board Outline 102.976095 143.5286 0.05 6.8
+    PCB_SHAPE Board Outline 102.976095 143.02859 0.550004 0.550009
+    PCB_SHAPE Board Outline 101.976095 150.2786 1.05 0.55
+    PCB_SHAPE Board Outline 103.476099 143.02859 5.438736 0.05002
+    PCB_SHAPE Board Outline 108.86483 142.028606 0.562622 1.050146
+    PCB_SHAPE Board Outline 112.924731 142.028606 0.562629 1.050163
+    PCB_SHAPE Board Outline 113.437365 143.02859 5.438736 0.05002
+    PCB_SHAPE Board Outline 118.826101 143.02859 0.550009 0.550009
+    PCB_SHAPE Board Outline 119.326095 143.5286 0.05 6.8
+    PCB_SHAPE Board Outline 113.412336 142.0286 6.463759 0.050006
+    PCB_SHAPE Board Outline 119.826112 142.02863 0.549993 0.549967
+    PCB_SHAPE Board Outline 119.326095 150.2786 1.05 0.55
+    ... (46 more lines; use --full)
+
+== MODEL SAYS
+    Six nets matter on this board. Before planning, I'll check the design rules and netclasses in the project file and the schematic for the regulator circuit.
+
+== STEP 4: Bash  
+    python3 -c "
+    import json
+    p=json.load(open('Thunderscope_Rev5.3.kicad_pro'))
+    bs=p['board']['design_settings']
+    print(json.dumps(bs.get('rules'),indent=1))
+    print(json.dumps(bs.get('defaults',{}),indent=1)[:1500])
+    print('track widths',bs.get('track_widths'))
+    print('via dims',bs.get('via_dimensions'))
+    ns=p['net_settings']
+    for c in ns['classes']: print(c)
+    print('patterns',ns.get('netclass_patterns'))
+    print('assignments',ns.get('netclass_assignments'))
+    "
+   -- result
+    {
+     "max_error": 0.005,
+     "min_clearance": 0.127,
+     "min_connection": 0.127,
+     "min_copper_edge_clearance": 0.3,
+     "min_groove_width": 0.0,
+     "min_hole_clearance": 0.13,
+     "min_hole_to_hole": 0.127,
+     "min_microvia_diameter": 0.2,
+     "min_microvia_drill": 0.1,
+     "min_resolved_spokes": 2,
+     "min_silk_clearance": 0.0,
+     "min_text_height": 0.6,
+     "min_text_thickness": 0.07,
+     "min_through_hole_diameter": 0.2032,
+     "min_track_width": 0.127,
+     "min_via_annular_width": 0.1016,
+     "min_via_diameter": 0.4064,
+     "solder_mask_to_copper_clearance": 0.0,
+     "use_height_for_length_calcs": true
+    }
+    {
+     "apply_defaults_to_fp_barcodes": false,
+     "apply_defaults_to_fp_dimensions": false,
+     "apply_defaults_to_fp_fields": false,
+     "apply_defaults_to_fp_shapes": false,
+     "apply_defaults_to_fp_text": false,
+     "board_outline_line_width": 0.05,
+     "copper_line_width": 0.2,
+     "copper_text_italic": false,
+     "copper_text_size_h": 1.5,
+     "copper_text_size_v": 1.5,
+     "copper_text_thickness": 0.3,
+     "copper_text_upright": false,
+     "courtyard_line_width": 0.05,
+     "dimension_precision": 4,
+     "dimension_units": 3,
+     "dimensions": {
+      "arrow_length": 1270000,
+      "extension_offset": 500000,
+    ... (45 more lines; use --full)
+
+== MODEL SAYS
+    Rules: 0.127 mm clearance and track, vias 0.4064/0.2032, 0.3 mm copper-to-edge. Now the regulator's schematic section.
+
+== STEP 5: Bash  
+    grep -n "TPS7A9101\|\"U22\"\|\"R123\"\|\"R125\"\|\"R127\"\|\"C18[1-5]\"\|\"TP49\"\|\"TP50\"\|\"TP51\"" *.kicad_sch | head -40; grep -n "lib_id\|(pin \"" Thunderscope_Rev5.kicad_sym | grep -n "TPS7A9101" | head
+   -- result
+    FPGA_VREG.kicad_sch:1795:		(symbol "Thunderscope_Rev5:IC LDO TPS7A9101"
+    FPGA_VREG.kicad_sch:1807:			(property "Value" "TPS7A9101"
+    FPGA_VREG.kicad_sch:1851:			(property "SUPPLIER PART NUMBER 1" "TPS7A9101DSKR"
+    FPGA_VREG.kicad_sch:1878:			(property "MANUFACTURER PART NUMBER" "TPS7A9101DSKR"
+    FPGA_VREG.kicad_sch:1896:			(symbol "IC LDO TPS7A9101_1_0"
+    FPGA_VREG.kicad_sch:9328:		(property "Reference" "C185"
+    FPGA_VREG.kicad_sch:9469:					(reference "C185")
+    FPGA_VREG.kicad_sch:10353:		(property "Reference" "R125"
+    FPGA_VREG.kicad_sch:10492:					(reference "R125")
+    FPGA_VREG.kicad_sch:10621:		(property "Reference" "C182"
+    FPGA_VREG.kicad_sch:10754:					(reference "C182")
+    FPGA_VREG.kicad_sch:11179:		(property "Reference" "R123"
+    FPGA_VREG.kicad_sch:11315:					(reference "R123")
+    FPGA_VREG.kicad_sch:11589:		(property "Reference" "TP50"
+    FPGA_VREG.kicad_sch:11688:					(reference "TP50")
+    FPGA_VREG.kicad_sch:12055:		(property "Reference" "C184"
+    FPGA_VREG.kicad_sch:12188:					(reference "C184")
+    FPGA_VREG.kicad_sch:12413:		(property "Reference" "TP49"
+    FPGA_VREG.kicad_sch:12512:					(reference "TP49")
+    FPGA_VREG.kicad_sch:13769:		(property "Reference" "C183"
+    FPGA_VREG.kicad_sch:13902:					(reference "C183")
+    FPGA_VREG.kicad_sch:14772:		(property "Reference" "R127"
+    FPGA_VREG.kicad_sch:14911:					(reference "R127")
+    FPGA_VREG.kicad_sch:15720:		(lib_id "Thunderscope_Rev5:IC LDO TPS7A9101")
+    FPGA_VREG.kicad_sch:15728:		(property "Reference" "U22"
+    FPGA_VREG.kicad_sch:15737:		(property "Value" "TPS7A9101"
+    FPGA_VREG.kicad_sch:15783:		(property "SUPPLIER PART NUMBER 1" "TPS7A9101DSKR"
+    FPGA_VREG.kicad_sch:15813:		(property "MANUFACTURER PART NUMBER" "TPS7A9101DSKR"
+    FPGA_VREG.kicad_sch:15877:					(reference "U22")
+    FPGA_VREG.kicad_sch:16096:		(property "Reference" "C181"
+    FPGA_VREG.kicad_sch:16229:					(reference "C181")
+    FPGA_VREG.kicad_sch:18392:		(property "Reference" "TP51"
+    FPGA_VREG.kicad_sch:18491:					(reference "TP51")
+    ACQ_FE_VREG.kicad_sch:2416:		(symbol "Thunderscope_Rev5:IC LDO TPS7A9101"
+    ACQ_FE_VREG.kicad_sch:2428:			(property "Value" "TPS7A9101"
+    ACQ_FE_VREG.kicad_sch:2472:			(property "SUPPLIER PART NUMBER 1" "TPS7A9101DSKR"
+    ACQ_FE_VREG.kicad_sch:2499:			(property "MANUFACTURER PART NUMBER" "TPS7A9101DSKR"
+    ACQ_FE_VREG.kicad_sch:2517:			(symbol "IC LDO TPS7A9101_1_0"
+    ACQ_FE_VREG.kicad_sch:7808:		(lib_id "Thunderscope_Rev5:IC LDO TPS7A9101")
+    ACQ_FE_VREG.kicad_sch:7825:		(property "Value" "TPS7A9101"
+
+== STEP 6: Bash  
+    sed -n 1896,2010p FPGA_VREG.kicad_sch | grep -A3 "(pin " | grep -E "pin |name|number" | paste - - - | sed 's/[\t ]\+/ /g'
+   -- result
+     (pin power_in line (name "IN" (pin power_in line
+     (name "IN" (pin input line (name "SS_CTRL"
+     (pin input line (name "EN" (pin power_in line
+     (name "PAD" (pin power_in line (name "GND"
+
+== STEP 7: Bash  
+    sed -n 1896,2200p FPGA_VREG.kicad_sch | grep -E '\(name "|\(number "' | sed 's/^[\t ]*//' | paste - - 
+   -- result
+    (name "IN"	(number "10"
+    (name "IN"	(number "9"
+    (name "SS_CTRL"	(number "6"
+    (name "EN"	(number "7"
+    (name "PAD"	(number "11"
+    (name "GND"	(number "4"
+    (name "OUT"	(number "1"
+    (name "OUT"	(number "2"
+    (name "FB"	(number "3"
+    (name "PG"	(number "5"
+    (name "NR/SS"	(number "8"
+
+== MODEL THINKS
+    U22 is a TPS7A9101 LDO feeding +1V2_MGT from +1V8 through the R123 shunt, with its enable and power-good pins unconnected. I'm rendering the board next to check the plane and keepout layout.
+    
+
+== STEP 8: Bash  
+    mkdir -p /tmp/r0 && kicad-cli pcb export svg --mode-multi --layers "F.Cu,B.Cu,In1.Cu,In2.Cu,In3.Cu,In4.Cu" --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o /tmp/r0/ Thunderscope_Rev5.3.kicad_pcb 2>&1 | tail -3; ls /tmp/r0; for f in /tmp/r0/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+   -- result
+    Plotted to '/tmp/r0/Thunderscope_Rev5.3-Int3 (Sign).svg'.
+    Plotted to '/tmp/r0/Thunderscope_Rev5.3-Int4 (GND).svg'.
+    Done.
+    Thunderscope_Rev5.3-Bottom Layer.svg
+    Thunderscope_Rev5.3-Int1 (GND).svg
+    Thunderscope_Rev5.3-Int2 (Sign).svg
+    Thunderscope_Rev5.3-Int3 (Sign).svg
+    Thunderscope_Rev5.3-Int4 (GND).svg
+    Thunderscope_Rev5.3-Top Layer.svg
+
+== STEP 9: Read  /tmp/r0/Thunderscope_Rev5.3-Top Layer.png
+    {
+      "file_path": "/tmp/r0/Thunderscope_Rev5.3-Top Layer.png"
+    }
+   -- result
+    [image]
+
+== STEP 10: Read  /tmp/r0/Thunderscope_Rev5.3-Int2 (Sign).png
+    {
+      "file_path": "/tmp/r0/Thunderscope_Rev5.3-Int2 (Sign).png"
+    }
+   -- result
+    [image]
+
+== MODEL THINKS
+    Scale is about 14.5 px/mm, with U22 as the small pad cluster near (972, 980) px. Many keepout cutouts surround it on the top layer, and I need each one's restrictions and outline before placing parts.
+    
+
+== STEP 11: Bash  
+    cat > /tmp/keepouts.py <<'EOF'
+    import pcbnew, sys
+    b = pcbnew.LoadBoard('Thunderscope_Rev5.3.kicad_pcb')
+    X0,Y0,X1,Y1 = [float(v) for v in sys.argv[1:5]]
+    for z in b.Zones():
+        zb = z.GetBoundingBox()
+        x0,y0,x1,y1 = zb.GetLeft()/1e6, zb.GetTop()/1e6, zb.GetRight()/1e6, zb.GetBottom()/1e6
+        if x1 < X0 or x0 > X1 or y1 < Y0 or y0 > Y1: continue
+        if not z.GetIsRuleArea():
+            print("ZONE", z.GetNetname(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], "pri",z.GetAssignedPriority(), "padconn", z.GetPadConnection(), "islands", z.GetIslandRemovalMode(), "therm gap", z.GetThermalReliefGap()/1e6, "spoke", z.GetThermalReliefSpokeWidth()/1e6, "clr", z.GetLocalClearance())
+            continue
+        flags = []
+        if z.GetDoNotAllowTracks(): flags.append("notracks")
+        if z.GetDoNotAllowVias(): flags.append("novias")
+        if z.GetDoNotAllowPads(): flags.append("nopads")
+        if z.GetDoNotAllowZoneFills(): flags.append("nopour")
+        if z.GetDoNotAllowFootprints(): flags.append("nofp")
+        o = z.Outline()
+        pts = [(round(o.CVertex(i).x/1e6,3), round(o.CVertex(i).y/1e6,3)) for i in range(o.TotalVertices())]
+        print("KO", z.GetZoneName(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], flags, "bbox", round(x0,2),round(y0,2),round(x1,2),round(y1,2), "npts", len(pts), pts if len(pts)<=12 else pts[:12]+['...'])
+    EOF
+    python3 /tmp/keepouts.py 135 100 180 145 2>/dev/null
+   -- result
+    KO FPGA Keepout ['Top Layer'] ['nopour'] bbox 162.95 108.97 178.95 124.97 npts 4 [(162.951, 108.966), (178.951, 108.966), (178.951, 124.966), (162.951, 124.966)]
+    ZONE GND ['Top Layer'] pri 0 padconn 3 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+    KO  ['Top Layer'] ['nopour'] bbox 168.13 141.05 209.5 143.78 npts 4 [(168.126, 143.779), (209.501, 143.779), (209.501, 141.054), (168.126, 141.054)]
+    KO  ['Top Layer'] ['nopour'] bbox 132.13 105.08 136.63 109.58 npts 4 [(132.126, 109.579), (136.626, 109.579), (136.626, 105.079), (132.126, 105.079)]
+    KO  ['Top Layer'] ['nopour'] bbox 132.13 125.58 136.63 130.08 npts 4 [(132.126, 130.079), (136.626, 130.079), (136.626, 125.579), (132.126, 125.579)]
+    KO  ['Top Layer'] ['nopour'] bbox 132.13 125.58 136.63 130.08 npts 4 [(132.126, 130.079), (136.626, 130.079), (136.626, 125.579), (132.126, 125.579)]
+    KO  ['Top Layer'] ['nopour'] bbox 169.33 98.78 204.18 109.0 npts 4 [(169.326, 109.004), (169.326, 98.779), (204.176, 98.779), (204.176, 109.004)]
+    KO  ['Top Layer'] ['nopour'] bbox 158.98 126.39 168.28 130.1 npts 5 [(158.976, 128.279), (158.976, 130.104), (168.276, 130.104), (168.276, 126.394), (160.861, 126.394)]
+    KO  ['Top Layer'] ['nopour'] bbox 132.13 105.08 136.63 109.58 npts 4 [(132.126, 109.579), (136.626, 109.579), (136.626, 105.079), (132.126, 105.079)]
+    KO  ['Top Layer'] ['nopour'] bbox 168.13 141.05 209.5 143.78 npts 4 [(168.126, 143.779), (209.501, 143.779), (209.501, 141.054), (168.126, 141.054)]
+    KO  ['Top Layer'] ['nopour'] bbox 165.64 128.65 174.18 140.25 npts 7 [(167.377, 132.702), (167.377, 128.654), (174.176, 128.654), (174.176, 131.704), (165.638, 140.254), (165.776, 140.254), (165.776, 134.304)]
+    KO  ['Top Layer'] ['nopour'] bbox 157.0 96.98 169.3 118.1 npts 8 [(158.701, 118.104), (158.701, 117.224), (157.001, 117.224), (157.001, 97.854), (157.876, 96.979), (168.895, 96.979), (169.301, 97.385), (169.301, 118.104)]
+    KO  ['Top Layer', 'Bottom Layer'] ['nopour'] bbox 168.13 141.55 210.0 156.8 npts 4 [(168.126, 141.554), (168.126, 156.804), (210.001, 156.804), (210.001, 141.554)]
+    KO  ['Top Layer', 'Bottom Layer', 'Int1 (GND)', 'Int2 (Sign)', 'Int3 (Sign)', 'Int4 (GND)'] ['nopour'] bbox 168.13 141.55 210.0 156.8 npts 4 [(168.126, 141.554), (168.126, 156.804), (210.001, 156.804), (210.001, 141.554)]
+    KO  ['Top Layer', 'Bottom Layer', 'Int1 (GND)', 'Int2 (Sign)', 'Int3 (Sign)', 'Int4 (GND)'] ['nopour'] bbox 173.68 132.73 175.27 134.32 npts 32 [(175.272, 133.45), (175.242, 133.296), (175.182, 133.151), (175.095, 133.021), (174.984, 132.91), (174.853, 132.823), (174.708, 132.763), (174.555, 132.732), (174.398, 132.732), (174.244, 132.763), (174.099, 132.823), (173.969, 132.91), '...']
+    KO  ['Top Layer', 'Bottom Layer', 'Int1 (GND)', 'Int2 (Sign)', 'Int3 (Sign)', 'Int4 (GND)'] ['nopour'] bbox 145.65 125.92 149.64 129.91 npts 48 [(149.637, 127.783), (149.603, 127.523), (149.535, 127.271), (149.435, 127.029), (149.304, 126.802), (149.145, 126.595), (148.96, 126.41), (148.752, 126.251), (148.526, 126.12), (148.284, 126.02), (148.031, 125.952), (147.772, 125.918), '...']
+    KO  ['Bottom Layer'] ['nopour'] bbox 172.33 119.96 172.74 120.37 npts 16 [(172.737, 120.123), (172.706, 120.047), (172.648, 119.989), (172.572, 119.958), (172.49, 119.958), (172.414, 119.989), (172.356, 120.047), (172.325, 120.123), (172.325, 120.205), (172.356, 120.28), (172.414, 120.338), (172.49, 120.37), '...']
+    KO  ['Bottom Layer'] ['nopour'] bbox 134.28 137.0 136.5 139.2 npts 7 [(135.051, 137.004), (136.501, 137.004), (136.501, 138.129), (135.426, 139.204), (134.276, 139.204), (134.276, 139.204), (134.276, 137.779)]
+    KO  ['Bottom Layer'] ['nopour'] bbox 168.13 141.05 209.5 143.78 npts 4 [(168.126, 143.779), (209.501, 143.779), (209.501, 141.054), (168.126, 141.054)]
+    KO  ['Bottom Layer'] ['nopour'] bbox 168.13 141.05 209.5 143.78 npts 4 [(168.126, 143.779), (209.501, 143.779), (209.501, 141.054), (168.126, 141.054)]
+    KO  ['Bottom Layer'] ['nopour'] bbox 166.75 115.14 167.16 115.56 npts 16 [(167.157, 115.309), (167.126, 115.233), (167.068, 115.175), (166.992, 115.144), (166.91, 115.144), (166.834, 115.175), (166.776, 115.233), (166.745, 115.309), (166.745, 115.391), (166.776, 115.466), (166.834, 115.524), (166.91, 115.556), '...']
+    ZONE GND ['Bottom Layer'] pri 0 padconn 3 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+    KO  ['Bottom Layer'] ['nopour'] bbox 151.93 100.41 153.28 100.85 npts 4 [(151.926, 100.409), (153.276, 100.409), (153.276, 100.854), (151.926, 100.854)]
+    KO  ['Bottom Layer'] ['nopour'] bbox 174.77 117.51 175.18 117.93 npts 16 [(175.182, 117.68), (175.151, 117.604), (175.093, 117.546), (175.017, 117.515), (174.935, 117.515), (174.86, 117.546), (174.802, 117.604), (174.77, 117.68), (174.77, 117.762), (174.802, 117.837), (174.86, 117.895), (174.935, 117.927), '...']
+    ZONE GND ['Int1 (GND)'] pri 0 padconn 3 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+    ZONE +5V ['Int2 (Sign)'] pri 77 padconn 2 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+    ZONE +VUSB ['Int2 (Sign)'] pri 76 padconn 3 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+    KO  ['Int3 (Sign)'] ['nopour'] bbox 157.23 97.0 169.43 116.7 npts 11 [(161.126, 116.704), (157.226, 112.804), (157.226, 99.504), (165.226, 99.504), (166.826, 97.904), (167.726, 97.004), (168.526, 97.804), (169.426, 97.804), (169.426, 114.804), (167.276, 114.804), (167.276, 116.704)]
+    KO  ['Int3 (Sign)'] ['nopour'] bbox 169.43 97.8 190.33 107.1 npts 7 [(169.426, 107.104), (190.326, 107.104), (190.326, 99.404), (172.526, 99.404), (172.526, 98.304), (172.026, 97.804), (169.426, 97.804)]
+    ZONE GND ['Int3 (Sign)'] pri 0 padconn 3 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+    KO  ['Int3 (Sign)'] ['nopour'] bbox 164.33 121.37 170.0 124.55 npts 5 [(164.326, 121.366), (169.279, 121.366), (170.001, 122.088), (170.001, 124.554), (164.326, 124.554)]
+    KO  ['Int3 (Sign)'] ['nopour'] bbox 169.29 124.09 176.61 129.4 npts 7 [(174.119, 124.092), (176.613, 126.586), (176.613, 127.946), (175.156, 129.403), (169.289, 129.403), (169.289, 124.116), (169.313, 124.092)]
+    KO  ['Int3 (Sign)'] ['nopour'] bbox 156.55 129.05 192.15 139.43 npts 8 [(190.976, 129.054), (190.976, 130.052), (156.551, 130.052), (165.928, 139.429), (184.696, 139.429), (192.147, 131.977), (192.147, 129.804), (192.151, 129.054)]
+    ZONE GND ['Int3 (Sign)'] pri 0 padconn 3 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+    ZONE GND ['Int4 (GND)'] pri 0 padconn 3 islands 0 therm gap 0.5 spoke 0.5 clr 127000
+
+== MODEL SAYS
+    Every keepout near U22 is pour-only; none restricts tracks, vias, pads or footprints there. Let me check the whole board for keepouts that do, and look at zone fill settings.
+
+== STEP 12: Bash  
+    python3 /tmp/keepouts.py 0 0 400 400 2>/dev/null | grep KO | grep -v "\['nopour'\]" ; echo "---"; python3 - <<'EOF' 2>/dev/null
+    import pcbnew
+    b = pcbnew.LoadBoard('Thunderscope_Rev5.3.kicad_pcb')
+    for z in b.Zones():
+        if z.GetIsRuleArea(): continue
+        print(z.GetNetname(), b.GetLayerName(z.GetLayer()), "minw", z.GetMinThickness()/1e6, "fillmode", z.GetFillMode(), "islands", z.GetIslandRemovalMode(), "minisland", z.GetMinIslandArea(), "pri", z.GetAssignedPriority(), "area_filled", round(z.GetFilledArea()/1e12,1) if hasattr(z,'GetFilledArea') else '')
+    ds = b.GetDesignSettings()
+    print("zone fill", "edge clr", ds.m_CopperEdgeClearance/1e6, "hole clr", ds.m_HoleClearance/1e6)
+    EOF
+    grep -n "rule\|dru" Thunderscope_Rev5.3.kicad_pro | head; ls *.kicad_dru 2>/dev/null
+   -- result
+    Exit code 2
+    ---
+    GND Top Layer minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 0 area_filled 6310.6
+    GND Bottom Layer minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 0 area_filled 9840.4
+    GND Int1 (GND) minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 0 area_filled 9975.9
+    +5V Int2 (Sign) minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 77 area_filled 1804.4
+    GND Int2 (Sign) minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 1 area_filled 2586.1
+    +VUSB Int2 (Sign) minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 76 area_filled 3958.3
+    GND Int3 (Sign) minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 0 area_filled 3338.9
+    GND Int3 (Sign) minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 0 area_filled 4011.8
+    GND Int4 (GND) minw 0.127 fillmode 0 islands 0 minisland 10000000000000 pri 0 area_filled 10194.7
+    zone fill edge clr 0.3 hole clr 0.13
+    88:      "rule_severities": {
+    152:      "rules": {
+    458:    "rule_severities": {
+
+== MODEL THINKS
+    No keepout limits pours on this board. Next I'll check the untouched board's DRC and whether a plain zone refill would drop the existing +5V/+VUSB pours.
+    
+
+== STEP 13: Bash  
+    mkdir -p /tmp/base && cp Thunderscope_Rev5.3.kicad_pcb /tmp/base/orig.kicad_pcb && cp Thunderscope_Rev5.3.kicad_pro /tmp/base/orig.kicad_pro && kicad-cli pcb drc --schematic-parity --format json -o /tmp/base/drc.json /tmp/base/orig.kicad_pcb >/dev/null 2>&1; python3 - <<'EOF'
+    import json, collections
+    d=json.load(open('/tmp/base/drc.json'))
+    for k in ('violations','unconnected_items','schematic_parity'):
+        c=collections.Counter(v['type'] for v in d.get(k,[]))
+        print(k, len(d.get(k,[])), dict(c))
+    EOF
+    cat > /tmp/refill_test.py <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('/tmp/base/orig.kicad_pcb')
+    before = {}
+    for i,z in enumerate(b.Zones()):
+        if not z.GetIsRuleArea(): before[i]=z.GetFilledArea()
+    f = pcbnew.ZONE_FILLER(b); f.Fill(b.Zones())
+    for i,z in enumerate(b.Zones()):
+        if i in before: print(z.GetNetname(), b.GetLayerName(z.GetLayer()), round(before[i]/1e12,1), "->", round(z.GetFilledArea()/1e12,1))
+    EOF
+    python3 /tmp/refill_test.py 2>/dev/null
+   -- result
+    violations 21 {'connection_width': 1, 'isolated_copper': 8, 'lib_footprint_issues': 12}
+    unconnected_items 21 {'unconnected_items': 21}
+    schematic_parity 0 {}
+    GND Top Layer 6310.6 -> 6310.6
+    GND Bottom Layer 9840.4 -> 9840.4
+    GND Int1 (GND) 9975.9 -> 9975.9
+    +5V Int2 (Sign) 1804.4 -> 1804.4
+    GND Int2 (Sign) 2586.1 -> 2586.1
+    +VUSB Int2 (Sign) 3958.3 -> 3958.3
+    GND Int3 (Sign) 3338.9 -> 3338.9
+    GND Int3 (Sign) 4011.8 -> 4011.8
+    GND Int4 (GND) 10194.7 -> 10194.7
+
+== MODEL THINKS
+    Refilling is stable, so I can refill safely after routing. I'm checking the 21 baseline violations next to separate the pre-existing issues from anything I add.
+    
+
+== STEP 14: Bash  
+    python3 - <<'EOF'
+    import json
+    d=json.load(open('/tmp/base/drc.json'))
+    for v in d['violations']:
+        if v['type']=='lib_footprint_issues': 
+            print(v['type'], v['description'], [i['description'] for i in v['items']][:1]); continue
+        print(v['type'], v['severity'], v['description'], [ (i['description'], i['pos']) for i in v['items']])
+    print()
+    for v in d['unconnected_items'][:30]:
+        print(v['description'], [ (i['description'][:60], i['pos']) for i in v['items']])
+    EOF
+   -- result
+    connection_width error Copper connection too narrow (board setup constraints minimum connection width 0.1270 mm; actual 0.1026 mm) (Bottom Layer) [('Zone [GND] on Bottom Layer, priority 0', {'x': 196.501095, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Bottom Layer, priority 0', {'x': 196.501095, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Int1 (GND), priority 0', {'x': 196.501095, 'y': 82.7036})]
+    isolated_copper warning Isolated copper fill [('Zone [+5V] on Int2 (Sign), priority 77', {'x': 182.990753, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Int2 (Sign), priority 1', {'x': 122.436421, 'y': 57.950058})]
+    isolated_copper warning Isolated copper fill [('Zone [+VUSB] on Int2 (Sign), priority 76', {'x': 196.501095, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Int3 (Sign), priority 0', {'x': 122.424095, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Int3 (Sign), priority 0', {'x': 196.501095, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Int4 (GND), priority 0', {'x': 196.501095, 'y': 82.7036})]
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint C185']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint U22']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint R127']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint C184']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint TP49']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint TP50']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint C182']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint TP51']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint C181']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint R125']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint R123']
+    lib_footprint_issues The current configuration does not include the footprint library 'Thunderscope_Rev5' ['Footprint C183']
+    
+    Missing connection between items [('Pad 1 [GND] of C181 on Top Layer', {'x': 87.796095, 'y': 169.62361}), ('Pad 1 [GND] of C182 on Top Layer', {'x': 92.386095, 'y': 169.62361})]
+    Missing connection between items [('Pad 1 [GND] of C182 on Top Layer', {'x': 92.386095, 'y': 169.62361}), ('Pad 1 [GND] of C183 on Top Layer', {'x': 96.976095, 'y': 169.62361})]
+    Missing connection between items [('Pad 1 [GND] of C183 on Top Layer', {'x': 96.976095, 'y': 169.62361}), ('Pad 1 [GND] of C184 on Top Layer', {'x': 101.566095, 'y': 169.62361})]
+    Missing connection between items [('Pad 1 [GND] of C185 on Top Layer', {'x': 105.871095, 'y': 169.3736}), ('Pad 1 [GND] of C184 on Top Layer', {'x': 101.566095, 'y': 169.62361})]
+    Missing connection between items [('Pad 2 [GND] of R127 on Top Layer', {'x': 118.276105, 'y': 169.3486}), ('Pad 1 [GND] of C185 on Top Layer', {'x': 105.871095, 'y': 169.3736})]
+    Missing connection between items [('Pad 2 [GND] of R127 on Top Layer', {'x': 118.276105, 'y': 169.3486}), ('Zone [GND] on Top Layer, priority 0', {'x': 196.501095, 'y': 57.950047})]
+    Missing connection between items [('Pad 2 [Net-(U22-NR/SS)] of C185 on Top Layer', {'x': 106.791095, 'y': 169.3736}), ('Pad 8 [Net-(U22-NR/SS)] of U22 on Top Layer', {'x': 154.101095, 'y': 122.1036})]
+    Missing connection between items [('Pad 2 [+1V2_MGT] of C183 on Top Layer', {'x': 98.426095, 'y': 169.62361}), ('Pad 2 [+1V2_MGT] of C184 on Top Layer', {'x': 103.016095, 'y': 169.62361})]
+    Missing connection between items [('Pad 2 [+1V2_MGT] of C184 on Top Layer', {'x': 103.016095, 'y': 169.62361}), ('Pad 1 [+1V2_MGT] of R125 on Top Layer', {'x': 113.936105, 'y': 169.3486})]
+    Missing connection between items [('Pad 1 [+1V2_MGT] of TP50 on Top Layer', {'x': 124.025988, 'y': 169.576133}), ('Pad 1 [+1V2_MGT] of R125 on Top Layer', {'x': 113.936105, 'y': 169.3486})]
+    Missing connection between items [('Pad 1 [+1V2_MGT] of TP50 on Top Layer', {'x': 124.025988, 'y': 169.576133}), ('Pad 2 [+1V2_MGT] of U22 on Top Layer', {'x': 154.601095, 'y': 119.8036})]
+    Missing connection between items [('Pad 1 [+1V2_MGT] of U22 on Top Layer', {'x': 155.101095, 'y': 119.8036}), ('Pad 2 [+1V2_MGT] of U22 on Top Layer', {'x': 154.601095, 'y': 119.8036})]
+    Missing connection between items [('Pad 2 [Net-(U22-FB)] of R125 on Top Layer', {'x': 114.836105, 'y': 169.3486}), ('Pad 1 [Net-(U22-FB)] of R127 on Top Layer', {'x': 117.376105, 'y': 169.3486})]
+    Missing connection between items [('Pad 1 [Net-(U22-FB)] of R127 on Top Layer', {'x': 117.376105, 'y': 169.3486}), ('Pad 3 [Net-(U22-FB)] of U22 on Top Layer', {'x': 154.101095, 'y': 119.8036})]
+    Missing connection between items [('Pad 2 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of C181 on Top La', {'x': 89.246095, 'y': 169.62361}), ('Pad 2 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of C182 on Top La', {'x': 93.836095, 'y': 169.62361})]
+    Missing connection between items [('Pad 2 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of C182 on Top La', {'x': 93.836095, 'y': 169.62361}), ('Pad 2 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of R123 on Top La', {'x': 111.171095, 'y': 169.6236})]
+    Missing connection between items [('Pad 2 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of R123 on Top La', {'x': 111.171095, 'y': 169.6236}), ('Pad 1 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of TP49 on Top La', {'x': 121.038543, 'y': 169.576133})]
+    Missing connection between items [('Pad 1 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of TP49 on Top La', {'x': 121.038543, 'y': 169.576133}), ('Pad 6 [/FPGA/FPGA Voltage Regs/+1V8_R_LDO] of U22 on Top Lay', {'x': 153.101095, 'y': 122.1036})]
+    ... (3 more lines; use --full)
+
+== MODEL THINKS
+    The baseline has 21 violations, none involving placement or routing, so I'll compare my additions against that. The top-layer pour voids left of U22 don't match any keepout, so I'm checking the GND zone outline for cutouts there, and I'll also pull real courtyard and pad extents.
+    
+
+== STEP 15: Bash  
+    python3 - <<'EOF' 2>/dev/null
+    import pcbnew
+    b = pcbnew.LoadBoard('Thunderscope_Rev5.3.kicad_pcb')
+    for z in b.Zones():
+        if z.GetIsRuleArea(): continue
+        o = z.Outline()
+        print(z.GetNetname(), b.GetLayerName(z.GetLayer()), "outlines", o.OutlineCount(), "holes", [o.HoleCount(i) for i in range(o.OutlineCount())], "verts", o.TotalVertices())
+    print()
+    for fp in b.GetFootprints():
+        cy = fp.GetCourtyard(pcbnew.F_CrtYd)
+        bb = cy.BBox() if cy.OutlineCount() else None
+        print(fp.GetReference(), "courtyard", (round(bb.GetLeft()/1e6,3), round(bb.GetTop()/1e6,3), round(bb.GetRight()/1e6,3), round(bb.GetBottom()/1e6,3)) if bb else None, "w,h", (round(bb.GetWidth()/1e6,3), round(bb.GetHeight()/1e6,3)) if bb else None)
+        for p in fp.Pads():
+            pb = p.GetBoundingBox()
+            print("   ", p.GetNumber(), p.GetNetname()[-12:], "shape", p.GetShape(pcbnew.F_Cu), "bbox", round(pb.GetLeft()/1e6,3), round(pb.GetTop()/1e6,3), round(pb.GetRight()/1e6,3), round(pb.GetBottom()/1e6,3), "pad orient", p.GetOrientationDegrees())
+    EOF
+   -- result
+    GND Top Layer outlines 1 holes [38] verts 1544
+    GND Bottom Layer outlines 1 holes [19] verts 1355
+    GND Int1 (GND) outlines 1 holes [143] verts 889
+    +5V Int2 (Sign) outlines 1 holes [1] verts 547
+    GND Int2 (Sign) outlines 1 holes [106] verts 728
+    +VUSB Int2 (Sign) outlines 1 holes [10] verts 1415
+    GND Int3 (Sign) outlines 1 holes [2] verts 1208
+    GND Int3 (Sign) outlines 1 holes [6] verts 867
+    GND Int4 (GND) outlines 1 holes [7] verts 329
+    
+    C185 courtyard (105.336, 168.829, 107.326, 169.919) w,h (1.99, 1.09)
+        1 GND shape 4 bbox 105.551 169.054 106.191 169.694 pad orient 90.0
+        2 NR{slash}SS) shape 4 bbox 106.471 169.054 107.111 169.694 pad orient 90.0
+    U22 courtyard (152.506, 119.054, 155.696, 122.854) w,h (3.19, 3.8)
+        1 +1V2_MGT shape 4 bbox 154.976 119.504 155.226 120.104 pad orient 0.0
+        2 +1V2_MGT shape 4 bbox 154.476 119.504 154.726 120.104 pad orient 0.0
+        3 Net-(U22-FB) shape 4 bbox 153.976 119.504 154.226 120.104 pad orient 0.0
+        4 GND shape 4 bbox 153.476 119.504 153.726 120.104 pad orient 0.0
+        5  shape 4 bbox 152.976 119.504 153.226 120.104 pad orient 0.0
+        6 s/+1V8_R_LDO shape 4 bbox 152.976 121.804 153.226 122.404 pad orient 0.0
+        7  shape 4 bbox 153.476 121.804 153.726 122.404 pad orient 0.0
+        8 NR{slash}SS) shape 4 bbox 153.976 121.804 154.226 122.404 pad orient 0.0
+        9 s/+1V8_R_LDO shape 4 bbox 154.476 121.804 154.726 122.404 pad orient 0.0
+        10 s/+1V8_R_LDO shape 4 bbox 154.976 121.804 155.226 122.404 pad orient 0.0
+        11 GND shape 4 bbox 153.101 120.354 155.101 121.554 pad orient 0.0
+    R127 courtyard (116.856, 168.829, 118.796, 169.869) w,h (1.94, 1.04)
+        1 Net-(U22-FB) shape 4 bbox 117.076 169.049 117.676 169.649 pad orient 90.0
+        2 GND shape 4 bbox 117.976 169.049 118.576 169.649 pad orient 90.0
+    C184 courtyard (100.746, 168.829, 103.836, 170.419) w,h (3.09, 1.59)
+        1 GND shape 4 bbox 101.041 169.149 102.091 170.099 pad orient 90.0
+        2 +1V2_MGT shape 4 bbox 102.491 169.149 103.541 170.099 pad orient 90.0
+    TP49 courtyard (120.296, 168.829, 121.784, 170.324) w,h (1.487, 1.495)
+        1 s/+1V8_R_LDO shape 0 bbox 120.539 169.076 121.539 170.076 pad orient 0.0
+    TP50 courtyard (123.284, 168.829, 124.771, 170.324) w,h (1.487, 1.495)
+        1 +1V2_MGT shape 0 bbox 123.526 169.076 124.526 170.076 pad orient 0.0
+    C182 courtyard (91.566, 168.829, 94.656, 170.419) w,h (3.09, 1.59)
+        1 GND shape 4 bbox 91.861 169.149 92.911 170.099 pad orient 90.0
+        2 s/+1V8_R_LDO shape 4 bbox 93.311 169.149 94.361 170.099 pad orient 90.0
+    TP51 courtyard (126.271, 168.829, 127.758, 170.324) w,h (1.487, 1.495)
+        1 +1V8 shape 0 bbox 126.513 169.076 127.513 170.076 pad orient 0.0
+    ... (12 more lines; use --full)
+
+== MODEL THINKS
+    The GND top-layer zone has 38 cutouts, which explains the voids near U22. I'm finding the SVG's coordinate mapping next so I can crop exact mm regions.
+    
+
+== STEP 16: Bash  
+    cd /tmp/r0 && head -c 600 "Thunderscope_Rev5.3-Top Layer.svg"; echo; python3 -c "from PIL import Image; print(Image.open('/tmp/r0/Thunderscope_Rev5.3-Top Layer.png').size)"
+   -- result
+    <?xml version="1.0" standalone="no"?>
+     <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" 
+     "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd"> 
+    <svg
+      xmlns:svg="http://www.w3.org/2000/svg"
+      xmlns="http://www.w3.org/2000/svg"
+      xmlns:xlink="http://www.w3.org/1999/xlink"
+      xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+      version="1.1"
+      width="122.4788mm" height="103.4796mm" viewBox="0.0000 0.0000 122.4788 103.4796">
+    <title>SVG Image created as Thunderscope_Rev5.3-Top Layer.svg date 2026-12-10T10:49:57 </title>
+      <desc>Image generated by PCBNEW </desc>
+    <g style="fill:#000000; fill-o
+    (1776, 1500)
+    Shell cwd was reset to /home/workdir
+
+== MODEL SAYS
+    The SVG page starts at about (87.01, 53.31) mm. I'll write a crop helper that renders any mm window of the board, then look closely at the area around U22.
+
+== STEP 17: Bash  
+    mkdir -p /home/workdir/tools && cat > /home/workdir/tools/crop.sh <<'EOF'
+    #!/bin/bash
+    # usage: crop.sh board.kicad_pcb "Layer1,Layer2" x0 y0 x1 y1 pxPerMm out.png
+    set -e
+    B=$1; L=$2; X0=$3; Y0=$4; X1=$5; Y1=$6; S=$7; OUT=$8
+    T=$(mktemp -d)
+    kicad-cli pcb export svg --mode-single --layers "$L,Edge.Cuts" --page-size-mode 2 --exclude-drawing-sheet -o $T/a.svg "$B" >/dev/null 2>&1
+    H=$(python3 -c "print(int(103.4796*$S))")
+    rsvg-convert -h $H -b white $T/a.svg -o $T/big.png
+    python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    s=$S; ox,oy=87.01,53.31
+    im=Image.open('$T/big.png')
+    im.crop((int(($X0-ox)*s),int(($Y0-oy)*s),int(($X1-ox)*s),int(($Y1-oy)*s))).save('$OUT')
+    "
+    rm -rf $T
+    EOF
+    chmod +x /home/workdir/tools/crop.sh && /home/workdir/tools/crop.sh /home/workdir/project/Thunderscope_Rev5.3.kicad_pcb "F.Cu,F.SilkS,F.CrtYd" 138 105 172 137 40 /tmp/u22_area.png && echo ok
+   -- result
+    ok
+
+== STEP 18: Read  /tmp/u22_area.png
+    {
+      "file_path": "/tmp/u22_area.png"
+    }
+   -- result
+    [image]
+
+== MODEL THINKS
+    U22's pads look right in the crop, and the GND pour has outline cutouts just north and north-west of it that I can keep clear for power copper. Next I'll extract those cutout polygons so I can plan placement around them.
+    
+
+== STEP 19: Bash  
+    cd /home/workdir/project && python3 - <<'EOF' 2>/dev/null
+    import pcbnew
+    b = pcbnew.LoadBoard('Thunderscope_Rev5.3.kicad_pcb')
+    for z in b.Zones():
+        if z.GetIsRuleArea() or z.GetNetname()!='GND' or z.GetLayer()!=pcbnew.F_Cu: continue
+        o = z.Outline()
+        for h in range(o.HoleCount(0)):
+            hp = o.Hole(0,h)
+            pts=[(round(hp.CPoint(i).x/1e6,2), round(hp.CPoint(i).y/1e6,2)) for i in range(hp.PointCount())]
+            xs=[p[0] for p in pts]; ys=[p[1] for p in pts]
+            if max(xs)<140 or min(xs)>172 or max(ys)<108 or min(ys)>136: continue
+            print("hole",h,"bbox",min(xs),min(ys),max(xs),max(ys), len(pts), pts if len(pts)<40 else pts[:40])
+    EOF
+   -- result
+    hole 0 bbox 158.98 126.39 174.18 140.25 19 [(160.86, 126.39), (158.98, 128.28), (158.98, 130.1), (167.23, 130.1), (167.38, 130.25), (167.38, 132.65), (167.34, 132.74), (165.78, 134.3), (165.78, 140.06), (165.74, 140.15), (165.64, 140.25), (165.78, 140.25), (165.78, 140.17), (165.81, 140.08), (174.18, 131.7), (174.18, 128.65), (168.42, 128.65), (168.28, 128.51), (168.28, 126.39)]
+    hole 7 bbox 145.65 125.92 149.64 129.91 48 [(147.51, 125.92), (147.25, 125.95), (147.0, 126.02), (146.76, 126.12), (146.53, 126.25), (146.32, 126.41), (146.14, 126.59), (145.98, 126.8), (145.85, 127.03), (145.75, 127.27), (145.68, 127.52), (145.65, 127.78), (145.65, 128.04), (145.68, 128.3), (145.75, 128.56), (145.85, 128.8), (145.98, 129.02), (146.14, 129.23), (146.32, 129.42), (146.53, 129.58), (146.76, 129.71), (147.0, 129.81), (147.25, 129.88), (147.51, 129.91), (147.77, 129.91), (148.03, 129.88), (148.28, 129.81), (148.53, 129.71), (148.75, 129.58), (148.96, 129.42), (149.14, 129.23), (149.3, 129.02), (149.43, 128.8), (149.53, 128.56), (149.6, 128.3), (149.64, 128.04), (149.64, 127.78), (149.6, 127.52), (149.53, 127.27), (149.43, 127.03)]
+
+== MODEL THINKS
+    Only two cutouts sit near U22, so the voids north of it must be indentations in the outer boundary. I'm testing a few points against the outline next.
+    
+
+== STEP 20: Bash  
+    python3 - <<'EOF' 2>/dev/null
+    import pcbnew
+    b = pcbnew.LoadBoard('Thunderscope_Rev5.3.kicad_pcb')
+    for z in b.Zones():
+        if z.GetIsRuleArea() or z.GetNetname()!='GND' or z.GetLayer()!=pcbnew.F_Cu: continue
+        o = z.Outline()
+        ol = o.Outline(0)
+        pts=[(round(ol.CPoint(i).x/1e6,2), round(ol.CPoint(i).y/1e6,2)) for i in range(ol.PointCount())]
+        near=[(i,p) for i,p in enumerate(pts) if 145<p[0]<165 and 100<p[1]<125]
+        print(len(pts), "outer pts; near U22:", len(near))
+        # print contiguous run
+        if near:
+            i0=near[0][0]; i1=near[-1][0]
+            print(pts[i0-1:i1+2])
+        for (x,y) in [(150,118),(152,118.5),(156,118.6),(154,116),(150,121),(157,121),(154,124),(160,120)]:
+            print((x,y), "in zone outline:", o.Contains(pcbnew.VECTOR2I(int(x*1e6),int(y*1e6))))
+    EOF
+   -- result
+    283 outer pts; near U22: 143
+    [(157.0, 97.85), (157.0, 112.54), (156.78, 112.69), (156.64, 112.63), (156.62, 112.63), (155.08, 112.63), (154.94, 112.36), (155.03, 112.23), (155.05, 112.16), (155.06, 112.14), (155.06, 109.73), (155.05, 109.7), (155.03, 109.64), (155.01, 109.61), (154.72, 109.32), (154.68, 109.23), (154.68, 108.8), (154.67, 108.78), (154.64, 108.7), (154.64, 108.6), (154.67, 108.53), (154.68, 108.5), (154.68, 108.3), (154.67, 108.28), (154.64, 108.2), (154.6, 108.16), (154.53, 108.13), (154.5, 108.13), (153.96, 108.13), (153.87, 108.09), (153.43, 107.65), (153.4, 107.63), (153.34, 107.61), (153.31, 107.6), (150.23, 107.6), (150.2, 107.61), (150.12, 107.64), (150.09, 107.67), (150.05, 107.75), (150.05, 107.78), (150.05, 109.0), (150.05, 109.03), (150.09, 109.11), (150.12, 109.14), (150.2, 109.18), (150.23, 109.18), (151.96, 109.18), (152.1, 109.45), (152.0, 109.6), (151.97, 109.67), (151.96, 109.69), (151.96, 112.02), (151.97, 112.05), (151.99, 112.11), (152.0, 112.13), (152.32, 112.48), (152.35, 112.56), (152.35, 113.0), (152.35, 113.03), (152.39, 113.1), (152.39, 113.2), (152.35, 113.28), (152.35, 113.3), (152.35, 113.5), (152.35, 113.53), (152.39, 113.61), (152.42, 113.64), (152.5, 113.68), (152.53, 113.68), (153.07, 113.68), (153.16, 113.72), (153.6, 114.16), (153.62, 114.17), (153.69, 114.2), (153.71, 114.21), (156.62, 114.21), (156.64, 114.2), (156.78, 114.14), (157.0, 114.29), (157.0, 115.32), (156.78, 115.47), (156.64, 115.41), (156.61, 115.4), (154.09, 115.4), (154.06, 115.41), (154.0, 115.43), (153.98, 115.45), (153.51, 115.91), (153.42, 115.95), (152.07, 115.95), (151.98, 115.91), (151.88, 115.81), (151.84, 115.72), (151.84, 115.62), (151.83, 115.6), (151.8, 115.52), (151.76, 115.48), (151.69, 115.45), (151.66, 115.45), (150.87, 115.45), (150.85, 115.45), (150.77, 115.48), (150.73, 115.52), (150.7, 115.6), (150.69, 115.62), (150.69, 117.04), (150.55, 117.19), (149.93, 117.19), (149.91, 117.19), (149.83, 117.22), (149.79, 117.26), (149.76, 117.34), (149.75, 117.36), (149.75, 119.0), (149.76, 119.03), (149.79, 119.11), (149.83, 119.14), (149.91, 119.18), (149.93, 119.18), (151.99, 119.18), (152.01, 119.18), (152.08, 119.15), (152.1, 119.13), (152.92, 118.32), (153.01, 118.28), (153.78, 118.28), (153.8, 118.28), (153.88, 118.24), (153.92, 118.21), (153.95, 118.13), (153.95, 118.1), (153.95, 117.5), (154.1, 117.36), (156.61, 117.36), (156.64, 117.35), (156.71, 117.32), (156.77, 117.26), (156.86, 117.22), (158.55, 117.22), (158.7, 117.37), (158.7, 118.1), (162.8, 118.1), (162.95, 118.25), (162.95, 124.97), (178.95, 124.97)]
+    (150, 118) in zone outline: False
+    (152, 118.5) in zone outline: False
+    (156, 118.6) in zone outline: True
+    (154, 116) in zone outline: False
+    (150, 121) in zone outline: True
+    (157, 121) in zone outline: True
+    (154, 124) in zone outline: True
+    (160, 120) in zone outline: True
+
+== MODEL THINKS
+    The pour around the IC is solid from y 117.4 to 126 and x 149.8 to 162.95, so I'll keep all parts inside that pocket. Next I'll check the via API in this KiCad version and see how rotation moves the pads.
+    
+
+== STEP 21: Bash  
+    mkdir -p /home/workdir/backup && cp -n /home/workdir/project/Thunderscope_Rev5.3.kicad_pcb /home/workdir/backup/Thunderscope_Rev5.3.kicad_pcb.orig && cd /tmp && python3 - <<'EOF' 2>/dev/null
+    import pcbnew
+    b = pcbnew.LoadBoard('/tmp/base/orig.kicad_pcb')
+    fp = b.FindFootprintByReference('C185')
+    for ang in (90, -90, 180):
+        fp.SetOrientationDegrees(ang)
+        print(ang, [(p.GetNumber(), round((p.GetPosition().x-fp.GetPosition().x)/1e6,3), round((p.GetPosition().y-fp.GetPosition().y)/1e6,3)) for p in fp.Pads()])
+    v = pcbnew.PCB_VIA(b)
+    print([m for m in dir(v) if 'Width' in m or 'Drill' in m or 'Layer' in m][:40])
+    v.SetWidth(600000); v.SetDrill(300000)
+    print(v.GetWidth(pcbnew.F_Cu) if True else None, v.GetDrillValue(), v.GetViaType())
+    EOF
+   -- result
+    90 [('1', 0.0, 0.46), ('2', 0.0, -0.46)]
+    -90 [('1', 0.0, -0.46), ('2', 0.0, 0.46)]
+    180 [('1', 0.46, 0.0), ('2', -0.46, 0.0)]
+    ['BoardCopperLayerCount', 'BoardLayerCount', 'BoardLayerSet', 'BottomLayer', 'ClearSecondaryDrillSize', 'ClearTertiaryDrillSize', 'ClearZoneLayerOverrides', 'FlashLayer', 'GetBottomBackdrillLayer', 'GetDrill', 'GetDrillConstraint', 'GetDrillValue', 'GetFrontWidth', 'GetLayer', 'GetLayerName', 'GetLayerSet', 'GetOutermostConnectedLayers', 'GetPrimaryDrillCapped', 'GetPrimaryDrillCappedFlag', 'GetPrimaryDrillEndLayer', 'GetPrimaryDrillFilled', 'GetPrimaryDrillFilledFlag', 'GetPrimaryDrillShape', 'GetPrimaryDrillSize', 'GetPrimaryDrillStartLayer', 'GetSecondaryDrillEndLayer', 'GetSecondaryDrillShape', 'GetSecondaryDrillSize', 'GetSecondaryDrillStartLayer', 'GetTeardropBestWidthRatio', 'GetTeardropMaxTrackWidth', 'GetTeardropMaxWidth', 'GetTertiaryDrillEndLayer', 'GetTertiaryDrillShape', 'GetTertiaryDrillSize', 'GetTertiaryDrillStartLayer', 'GetTopBackdrillLayer', 'GetWidth', 'GetWidthConstraint', 'GetZoneLayerOverride']
+    600000 300000 4
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    Rotation 90 and 180 both place pads as expected, and the via API works, so I'm writing the build script that places parts, adds tracks and vias, refills zones and saves.
+    
+
+== STEP 22: Write  /home/workdir/tools/build.py
+    #!/usr/bin/env python3
+    """Place and route the TPS7A9101 (U22) regulator cluster on Thunderscope_Rev5.3.
+    
+    Always starts from the untouched original board, so it can be re-run.
+    usage: build.py ORIGINAL.kicad_pcb OUTPUT.kicad_pcb
+    """
+    import sys
+    import pcbnew
+    
+    SRC, DST = sys.argv[1], sys.argv[2]
+    b = pcbnew.LoadBoard(SRC)
+    MM = 1_000_000
+    
+    
+    def mm(v):
+        return int(round(v * MM))
+    
+    
+    def P(x, y):
+        return pcbnew.VECTOR2I(mm(x), mm(y))
+    
+    
+    fps = {fp.GetReference(): fp for fp in b.GetFootprints()}
+    u22 = fps["U22"]
+    assert u22.IsLocked()
+    U22_POS = (u22.GetPosition().x, u22.GetPosition().y, u22.GetOrientationDegrees())
+    
+    # ---------------------------------------------------------------- placement
+    # (x, y, rotation).  0402/0603 at 180 deg: pad 2 left, pad 1 right.
+    # At 90 deg: pad 2 up, pad 1 down.
+    cx = 157.40          # column of the bulk caps, east of U22
+    yo = 119.8036        # U22 top-row pad centre (OUT/FB/GND)
+    yi = 122.1036        # U22 bottom-row pad centre (IN/NR-SS)
+    xu = 154.101095      # U22 centre x / pin 3 / pin 8
+    PLACE = {
+        # output side (north-east)
+        "C184": (cx, yo, 180),          # OUT pad directly right of pin 1
+        "C183": (cx, 118.00, 180),
+        "R125": (xu + 0.90, 118.00, 180),   # pad2 FB (left), pad1 OUT (right)
+        "R127": (xu - 1.10, 118.00, 180),   # pad1 FB (right), pad2 GND (left)
+        "TP50": (156.00, 116.30, 0),
+        # input side (south-east)
+        "C182": (cx, yi, 180),          # IN pad directly right of pin 10
+        "C181": (cx, 123.90, 180),
+        "R123": (cx + 0.075, 125.80, 180),  # pad2 +1V8_R_LDO (left), pad1 +1V8 (right)
+        "TP51": (160.20, 125.80, 0),
+        "TP49": (151.60, 124.50, 0),
+        # NR/SS cap directly below pin 8
+        "C185": (xu, 124.00, 90),       # pad2 NR/SS up, pad1 GND down
+    }
+    for ref, (x, y, rot) in PLACE.items():
+        fp = fps[ref]
+        fp.SetOrientationDegrees(rot)
+        fp.SetPosition(P(x, y))
+    
+    
+    def pad(ref, num):
+        for p in fps[ref].Pads():
+            if p.GetNumber() == str(num):
+                return p
+        raise KeyError((ref, num))
+    
+    
+    def pxy(ref, num):
+        v = pad(ref, num).GetPosition()
+        return (v.x / MM, v.y / MM)
+    
+    
+    nets = {n: b.FindNet(n) for n in [
+        "GND", "+1V2_MGT", "+1V8", "Net-(U22-FB)", "Net-(U22-NR{slash}SS)",
+        "/FPGA/FPGA Voltage Regs/+1V8_R_LDO"]}
+    for k, v in nets.items():
+        assert v is not None, k
+    N_GND = nets["GND"]
+    N_OUT = nets["+1V2_MGT"]
+    N_V18 = nets["+1V8"]
+    N_FB = nets["Net-(U22-FB)"]
+    N_SS = nets["Net-(U22-NR{slash}SS)"]
+    N_IN = nets["/FPGA/FPGA Voltage Regs/+1V8_R_LDO"]
+    
+    
+    def track(pts, w, net, layer=pcbnew.F_Cu):
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            t = pcbnew.PCB_TRACK(b)
+            t.SetStart(P(x0, y0))
+            t.SetEnd(P(x1, y1))
+            t.SetWidth(mm(w))
+            t.SetLayer(layer)
+            t.SetNet(net)
+            b.Add(t)
+    
+    
+    def via(x, y, net, d=0.6, drill=0.3):
+        v = pcbnew.PCB_VIA(b)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetPosition(P(x, y))
+        v.SetWidth(mm(d))
+        v.SetDrill(mm(drill))
+        v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+        v.SetNet(net)
+        b.Add(v)
+    
+    
+    W_PIN = 0.25    # neck width at the 0.5 mm pitch WSON pins
+    W_PWR = 0.50    # power trunks
+    W_SIG = 0.25    # FB, NR/SS, SS_CTRL, test-point stubs
+    
+    # ---------------------------------------------------------------- +1V2_MGT
+    p1, p2 = pxy("U22", 1), pxy("U22", 2)
+    track([p2, p1], W_PIN, N_OUT)                       # join the two OUT pins
+    track([p1, pxy("C184", 2)], W_PWR, N_OUT)            # pin 1 -> C184
+    track([pxy("C184", 2), pxy("C183", 2)], W_PWR, N_OUT)  # C184 -> C183
+    track([pxy("R125", 1), pxy("C183", 2)], W_SIG, N_OUT)  # divider top at C183
+    tp50 = pxy("TP50", 1)
+    track([tp50, (tp50[0], pxy("C183", 2)[1])], W_SIG, N_OUT)
+    
+    # ---------------------------------------------------------------- FB
+    p3 = pxy("U22", 3)
+    fb_r127, fb_r125 = pxy("R127", 1), pxy("R125", 2)
+    track([p3, (p3[0], fb_r127[1])], W_SIG, N_FB)
+    track([fb_r127, fb_r125], W_SIG, N_FB)
+    
+    # ---------------------------------------------------------------- +1V8_R_LDO
+    p6, p9, p10 = pxy("U22", 6), pxy("U22", 9), pxy("U22", 10)
+    track([p9, p10], W_PIN, N_IN)                       # join IN pins 9/10
+    track([p10, pxy("C182", 2)], W_PWR, N_IN)            # pin 10 -> C182
+    track([pxy("C182", 2), pxy("C181", 2), pxy("R123", 2)], W_PWR, N_IN)
+    # pin 6 (SS_CTRL, tied to IN) loops round C185 and joins at R123
+    r123_2 = pxy("R123", 2)
+    track([p6, (p6[0], r123_2[1]), r123_2], W_SIG, N_IN)
+    tp49 = pxy("TP49", 1)
+    track([tp49, (p6[0], tp49[1])], W_SIG, N_IN)
+    
+    # ---------------------------------------------------------------- +1V8
+    track([pxy("R123", 1), pxy("TP51", 1)], 0.40, N_V18)
+    
+    # ---------------------------------------------------------------- NR/SS
+    track([pxy("U22", 8), pxy("C185", 2)], W_SIG, N_SS)
+    
+    # ---------------------------------------------------------------- GND
+    # pin 4 tied straight into the exposed pad
+    p4 = pxy("U22", 4)
+    ep = pxy("U22", 11)
+    track([p4, (p4[0], ep[1])], W_PIN, N_GND)
+    # thermal vias in the exposed pad
+    for dx in (-0.6, 0.0, 0.6):
+        via(ep[0] + dx, ep[1], N_GND, d=0.5, drill=0.25)
+    # a via beside every capacitor / resistor ground pad
+    gnd_vias = {
+        "C184": (159.10, None), "C183": (159.10, None),
+        "C182": (159.10, None), "C181": (159.10, None),
+    }
+    for ref, (vx, _) in gnd_vias.items():
+        g = pxy(ref, 1)
+        track([g, (vx, g[1])], W_PWR, N_GND)
+        via(vx, g[1], N_GND)
+    g = pxy("C185", 1)                     # inside the pin-6 loop
+    track([g, (g[0] + 0.90, g[1])], W_SIG, N_GND)
+    via(g[0] + 0.90, g[1], N_GND)
+    g = pxy("R127", 2)                     # divider bottom
+    track([g, (g[0], g[1] + 0.85)], W_SIG, N_GND)
+    via(g[0], g[1] + 0.85, N_GND)
+    
+    # ---------------------------------------------------------------- finish
+    filler = pcbnew.ZONE_FILLER(b)
+    filler.Fill(b.Zones())
+    
+    u = b.FindFootprintByReference("U22")
+    assert (u.GetPosition().x, u.GetPosition().y, u.GetOrientationDegrees()) == U22_POS
+    pcbnew.SaveBoard(DST, b)
+    print("saved", DST)
+   -- result
+    File created successfully at: /home/workdir/tools/build.py (file state is current in your context — no need to Read it back)
+
+== MODEL SAYS
+    Checking courtyards before running: R125's courtyard (right edge ≈155.97) would overlap C183's (left edge ≈155.86). I'll shift the divider 0.2 mm left and the cap column 0.1 mm right.
+
+== STEP 23: Bash  
+    cd /home/workdir/tools && python3 - <<'EOF'
+    import re
+    s=open('build.py').read()
+    s=s.replace('cx = 157.40 ','cx = 157.50 ')
+    s=s.replace('"R125": (xu + 0.90, 118.00, 180)','"R125": (xu + 0.70, 118.00, 180)')
+    s=s.replace('"R127": (xu - 1.10, 118.00, 180)','"R127": (xu - 1.30, 118.00, 180)')
+    s=s.replace('"TP51": (160.20, 125.80, 0)','"TP51": (160.30, 125.80, 0)')
+    s=s.replace('(159.10, None)','(159.20, None)')
+    open('build.py','w').write(s)
+    EOF
+    grep -n "cx = \|R125\": \|R127\": \|TP51\": \|159.2" build.py; python3 build.py /home/workdir/backup/Thunderscope_Rev5.3.kicad_pcb.orig /tmp/try1.kicad_pcb 2>&1 | grep -v Consolas
+   -- result
+    31:cx = 157.50          # column of the bulk caps, east of U22
+    39:    "R125": (xu + 0.70, 118.00, 180),   # pad2 FB (left), pad1 OUT (right)
+    40:    "R127": (xu - 1.30, 118.00, 180),   # pad1 FB (right), pad2 GND (left)
+    46:    "TP51": (160.30, 125.80, 0),
+    150:    "C184": (159.20, None), "C183": (159.20, None),
+    151:    "C182": (159.20, None), "C181": (159.20, None),
+    Traceback (most recent call last):
+      File "/home/workdir/tools/build.py", line 23, in <module>
+        fps = {fp.GetReference(): fp for fp in b.GetFootprints()}
+                                               ^^^^^^^^^^^^^^^
+    AttributeError: 'NoneType' object has no attribute 'GetFootprints'
+
+== MODEL SAYS
+    `LoadBoard` picks its parser from the file extension, so the `.orig` backup didn't load. I'll keep the pristine copy with a `.kicad_pcb` extension instead.
+
+== STEP 24: Bash  
+    cd /home/workdir && mv backup/Thunderscope_Rev5.3.kicad_pcb.orig backup/orig_Thunderscope_Rev5.3.kicad_pcb && cmp backup/orig_Thunderscope_Rev5.3.kicad_pcb /tmp/base/orig.kicad_pcb && echo identical && python3 tools/build.py backup/orig_Thunderscope_Rev5.3.kicad_pcb /tmp/try1.kicad_pcb 2>&1 | grep -v Consolas
+   -- result
+    identical
+    saved /tmp/try1.kicad_pcb
+
+== STEP 25: Bash  
+    cd /tmp && cp /home/workdir/project/Thunderscope_Rev5.3.kicad_pro /tmp/try1.kicad_pro && kicad-cli pcb drc --format json -o /tmp/try1_drc.json /tmp/try1.kicad_pcb >/dev/null 2>&1; python3 - <<'EOF'
+    import json, collections
+    d=json.load(open('/tmp/try1_drc.json'))
+    for k in ('violations','unconnected_items'):
+        c=collections.Counter(v['type'] for v in d.get(k,[]))
+        print(k, len(d.get(k,[])), dict(c))
+    for v in d['violations']:
+        if v['type'] in ('lib_footprint_issues','isolated_copper') : continue
+        print(v['type'], v['severity'], v['description'], [ (i['description'][:70], i['pos']) for i in v['items']])
+    for v in d['unconnected_items']:
+        print(v['description'], [ (i['description'][:70], i['pos']) for i in v['items']])
+    EOF
+    /home/workdir/tools/crop.sh /tmp/try1.kicad_pcb "F.Cu,F.SilkS,F.CrtYd" 148 113 163 129 80 /tmp/try1_top.png
+   -- result
+    violations 17 {'connection_width': 1, 'isolated_copper': 4, 'lib_footprint_issues': 12}
+    unconnected_items 0 {}
+    connection_width error Copper connection too narrow (board setup constraints minimum connection width 0.1270 mm; actual 0.1026 mm) (Bottom Layer) [('Zone [GND] on Bottom Layer, priority 0', {'x': 196.501095, 'y': 57.950047})]
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    First pass is clean with 0 unconnected items, and the GND vias reduced pre-existing violations from 21 to 17. I'm checking that no relevant DRC checks are set to ignore before trusting that result.
+    
+
+== STEP 26: Bash  
+    cd /home/workdir/project && python3 -c "
+    import json
+    p=json.load(open('Thunderscope_Rev5.3.kicad_pro'))
+    rs=p['board']['design_settings']['rule_severities']
+    print({k:v for k,v in rs.items() if v!='error'})
+    "
+
+== STEP 27: Read  /tmp/try1_top.png
+    {
+      "file_path": "/tmp/try1_top.png"
+    }
+   -- result
+    {'copper_sliver': 'warning', 'duplicate_footprints': 'warning', 'extra_footprint': 'warning', 'footprint_filters_mismatch': 'warning', 'footprint_symbol_field_mismatch': 'warning', 'footprint_symbol_mismatch': 'warning', 'footprint_type_mismatch': 'warning', 'hole_to_hole': 'warning', 'holes_co_located': 'warning', 'isolated_copper': 'warning', 'lib_footprint_issues': 'warning', 'lib_footprint_mismatch': 'warning', 'mirrored_text_on_front_layer': 'warning', 'missing_courtyard': 'warning', 'missing_footprint': 'warning', 'missing_tuning_profile': 'warning', 'net_conflict': 'warning', 'nonmirrored_text_on_back_layer': 'warning', 'npth_inside_courtyard': 'warning', 'padstack': 'warning', 'pth_inside_courtyard': 'warning', 'silk_edge_clearance': 'warning', 'silk_over_copper': 'ignore', 'silk_overlap': 'ignore', 'text_height': 'warning', 'text_thickness': 'ignore', 'track_dangling': 'warning', 'track_not_centered_on_via': 'ignore', 'tuning_profile_track_geometries': 'ignore', 'via_dangling': 'warning'}
+   -- result
+    [image]
+
+== MODEL THINKS
+    Clearance and courtyard checks are set to error and both pass, while silk overlap is ignored in this project, so I'm checking silkscreen visually. For a geometry check I'll render a copy with the zone fills removed, since tracks and pour share a color.
+    
+
+== STEP 28: Bash  
+    cat > /home/workdir/tools/nofill.py <<'EOF'
+    import sys, pcbnew
+    b = pcbnew.LoadBoard(sys.argv[1])
+    for z in b.Zones():
+        z.UnFill()
+    pcbnew.SaveBoard(sys.argv[2], b)
+    EOF
+    python3 /home/workdir/tools/nofill.py /tmp/try1.kicad_pcb /tmp/try1_nf.kicad_pcb 2>/dev/null; /home/workdir/tools/crop.sh /tmp/try1_nf.kicad_pcb "F.Cu,F.SilkS,F.CrtYd,F.Fab" 148 113 163 129 80 /tmp/try1_nf.png
+
+== STEP 29: Read  /tmp/try1_nf.png
+    {
+      "file_path": "/tmp/try1_nf.png"
+    }
+   -- result
+    (Bash completed with no output)
+   -- result
+    [image]
+
+== MODEL THINKS
+    The layout matches the plan, but the fab-layer text on the 180° parts reads upside down and I can't see the silkscreen designators, so I'm checking the footprint text settings next.
+    
+
+== STEP 30: Bash  
+    cd /home/workdir && python3 - <<'EOF' 2>/dev/null
+    import pcbnew
+    b = pcbnew.LoadBoard('/tmp/try1.kicad_pcb')
+    for fp in sorted(b.GetFootprints(), key=lambda f: f.GetReference()):
+        out=[]
+        for t in [fp.Reference(), fp.Value()] + [x for x in fp.GraphicalItems() if isinstance(x, pcbnew.PCB_TEXT)]:
+            out.append((t.GetText()[:12], b.GetLayerName(t.GetLayer()), "vis" if t.IsVisible() else "hid", "upright" if t.IsKeepUpright() else "free", round(t.GetTextAngleDegrees(),1)))
+        print(fp.GetReference(), fp.GetOrientationDegrees(), out)
+    EOF
+   -- result
+    C181 180.0 [('C181', 'Top Overlay', 'hid', 'free', 90.0), ('10uF', 'Top Overlay', 'hid', 'free', 90.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 0.0)]
+    C182 180.0 [('C182', 'Top Overlay', 'hid', 'free', 90.0), ('10uF', 'Top Overlay', 'hid', 'free', 90.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 0.0)]
+    C183 180.0 [('C183', 'Top Overlay', 'hid', 'free', 90.0), ('10uF', 'Top Overlay', 'hid', 'free', 90.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 180.0)]
+    C184 180.0 [('C184', 'Top Overlay', 'hid', 'free', 90.0), ('10uF', 'Top Overlay', 'hid', 'free', 90.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 180.0)]
+    C185 90.0 [('C185', 'Top Overlay', 'hid', 'free', 180.0), ('100nF', 'Top Overlay', 'hid', 'free', 180.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 90.0)]
+    R123 180.0 [('R123', 'Top Overlay', 'hid', 'free', 180.0), ('0.01', 'Top Overlay', 'hid', 'free', 180.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 180.0)]
+    R125 180.0 [('R125', 'Top Overlay', 'hid', 'free', 90.0), ('1K', 'Top Overlay', 'hid', 'free', 90.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 0.0)]
+    R127 180.0 [('R127', 'Top Overlay', 'hid', 'free', 90.0), ('2K', 'Top Overlay', 'hid', 'free', 90.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 0.0)]
+    TP49 0.0 [('TP49', 'Top Overlay', 'hid', 'free', 90.0), ('PCB', 'Top Overlay', 'hid', 'free', 90.0)]
+    TP50 0.0 [('TP50', 'Top Overlay', 'hid', 'free', 90.0), ('PCB', 'Top Overlay', 'hid', 'free', 90.0)]
+    TP51 0.0 [('TP51', 'Top Overlay', 'hid', 'free', 90.0), ('PCB', 'Top Overlay', 'hid', 'free', 90.0)]
+    U22 -90.0 [('U22', 'Top Overlay', 'hid', 'free', 90.0), ('TPS7A9101', 'Top Overlay', 'hid', 'free', 90.0), ('${REFERENCE}', 'Top Assembly', 'vis', 'free', 0.0)]
+
+== MODEL THINKS
+    Silkscreen is hidden on every footprint, including the locked U22, so I'll only make the assembly text on the three 180° parts upright. Next I'm checking whether the 4 isolated-copper warnings predate my changes.
+    
+
+== STEP 31: Bash  
+    python3 - <<'EOF'
+    import json
+    for f in ('/tmp/base/drc.json','/tmp/try1_drc.json'):
+        d=json.load(open(f))
+        print(f, sorted((v['items'][0]['description'][:45], round(v['items'][0]['pos']['x'],1), round(v['items'][0]['pos']['y'],1)) for v in d['violations'] if v['type'] in ('isolated_copper','connection_width')))
+    EOF
+   -- result
+    /tmp/base/drc.json [('Zone [+5V] on Int2 (Sign), priority 77', 183.0, 58.0), ('Zone [+VUSB] on Int2 (Sign), priority 76', 196.5, 58.0), ('Zone [GND] on Bottom Layer, priority 0', 196.5, 58.0), ('Zone [GND] on Bottom Layer, priority 0', 196.5, 58.0), ('Zone [GND] on Int1 (GND), priority 0', 196.5, 82.7), ('Zone [GND] on Int2 (Sign), priority 1', 122.4, 58.0), ('Zone [GND] on Int3 (Sign), priority 0', 122.4, 58.0), ('Zone [GND] on Int3 (Sign), priority 0', 196.5, 58.0), ('Zone [GND] on Int4 (GND), priority 0', 196.5, 82.7)]
+    /tmp/try1_drc.json [('Zone [+5V] on Int2 (Sign), priority 77', 183.0, 58.0), ('Zone [+VUSB] on Int2 (Sign), priority 76', 196.5, 58.0), ('Zone [GND] on Bottom Layer, priority 0', 196.5, 58.0), ('Zone [GND] on Int2 (Sign), priority 1', 122.4, 58.0), ('Zone [GND] on Int3 (Sign), priority 0', 122.4, 58.0)]
+
+== MODEL THINKS
+    Five pre-existing plane warnings remain at the board edges, and four others cleared because the GND vias now tie those planes to ground. I'm adding the assembly-text fix to the build script, then running a fresh DRC to verify.
+    
+
+== STEP 32: Edit  /home/workdir/tools/build.py
+    {
+      "replace_all": false,
+      "file_path": "/home/workdir/tools/build.py",
+      "old_string": "# ---------------------------------------------------------------- finish\nfiller = pcbnew.ZONE_FILLER(b)",
+      "new_string": "# assembly-layer reference text: keep it readable on the 180-degree parts\nfor ref in PLACE:\n    for t in fps[ref].GraphicalItems():\n        if isinstance(t, pcbnew.PCB_TEXT) and t.GetLayer() == pcbnew.F_Fab \\\n                and round(t.GetTextAngleDegrees()) % 360 == 180:\n            t.SetTextAngleDegrees(0)\n\n# ---------------------------------------------------------------- finish\nfiller = pcbnew.ZONE_FILLER(b)"
+    }
+   -- result
+    The file /home/workdir/tools/build.py has been updated successfully.
+
+== STEP 33: Bash  
+    python3 tools/build.py backup/orig_Thunderscope_Rev5.3.kicad_pcb project/Thunderscope_Rev5.3.kicad_pcb 2>&1 | grep -v Consolas && mkdir -p /tmp/final && kicad-cli pcb drc --format json -o /tmp/final/drc.json project/Thunderscope_Rev5.3.kicad_pcb >/dev/null 2>&1 && kicad-cli pcb drc --refill-zones --format json -o /tmp/final/drc_refill.json project/Thunderscope_Rev5.3.kicad_pcb >/dev/null 2>&1; python3 - <<'EOF'
+    import json, collections
+    for f in ('/tmp/final/drc.json','/tmp/final/drc_refill.json'):
+        d=json.load(open(f))
+        print(f)
+        for k in ('violations','unconnected_items'):
+            c=collections.Counter((v['type'],v['severity']) for v in d.get(k,[]))
+            print("  ",k, len(d.get(k,[])), dict(c))
+    EOF
+    git -C project status 2>&1 | head -2; ls -la project/*.kicad_pcb project/*-bak 2>/dev/null
+   -- result
+    Exit code 2
+    saved project/Thunderscope_Rev5.3.kicad_pcb
+    /tmp/final/drc.json
+       violations 8 {('drill_out_of_range', 'error'): 3, ('isolated_copper', 'warning'): 4, ('padstack', 'warning'): 1}
+       unconnected_items 0 {}
+    /tmp/final/drc_refill.json
+       violations 8 {('drill_out_of_range', 'error'): 3, ('isolated_copper', 'warning'): 4, ('padstack', 'warning'): 1}
+       unconnected_items 0 {}
+    fatal: not a git repository (or any parent up to mount point /home)
+    Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).
+    -rw-r--r-- 1 kicad kicad 4309933 Dec 10 11:00 project/Thunderscope_Rev5.3.kicad_pcb
+
+== MODEL THINKS
+    Run from the project folder, DRC now shows three drill_out_of_range errors and a padstack warning; I'm pulling the full details next.
+    
+
+== STEP 34: Bash  
+    python3 - <<'EOF'
+    import json
+    d=json.load(open('/tmp/final/drc.json'))
+    for v in d['violations']:
+        print(v['type'], v['severity'], v['description'], [ (i['description'][:80], i['pos']) for i in v['items']])
+    EOF
+   -- result
+    drill_out_of_range error Hole size out of range (board setup constraints min hole 0.3000 mm; actual 0.2500 mm) [('Via [GND] on Top Layer - Bottom Layer', {'x': 153.501095, 'y': 120.9536})]
+    drill_out_of_range error Hole size out of range (board setup constraints min hole 0.3000 mm; actual 0.2500 mm) [('Via [GND] on Top Layer - Bottom Layer', {'x': 154.101095, 'y': 120.9536})]
+    drill_out_of_range error Hole size out of range (board setup constraints min hole 0.3000 mm; actual 0.2500 mm) [('Via [GND] on Top Layer - Bottom Layer', {'x': 154.701095, 'y': 120.9536})]
+    isolated_copper warning Isolated copper fill [('Zone [+5V] on Int2 (Sign), priority 77', {'x': 182.990753, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Int2 (Sign), priority 1', {'x': 122.436421, 'y': 57.950058})]
+    isolated_copper warning Isolated copper fill [('Zone [+VUSB] on Int2 (Sign), priority 76', {'x': 196.501095, 'y': 57.950047})]
+    isolated_copper warning Isolated copper fill [('Zone [GND] on Int3 (Sign), priority 0', {'x': 122.424095, 'y': 57.950047})]
+    padstack warning Padstack is questionable (negative solder paste margin is larger than pad; no solder paste mask will be generated) [('Pad 11 [GND] of U22 on Top Layer', {'x': 154.101095, 'y': 120.9536})]
+
+== MODEL THINKS
+    The 0.3 mm minimum hole conflicts with the project's 0.2032 mm rule, which suggests SaveBoard rewrote the project file, since I loaded the board from backup/ without its .kicad_pro. I'm comparing against my saved copy next.
+    
+
+== STEP 35: Bash  
+    ls -la --time-style=full-iso project/*.kicad_pro project/*.kicad_prl backup/ 2>&1; diff <(python3 -m json.tool /tmp/base/orig.kicad_pro) <(python3 -m json.tool project/Thunderscope_Rev5.3.kicad_pro) | head -40; diff /tmp/base/orig.kicad_pro project/Thunderscope_Rev5.3.kicad_pro | wc -l
+   -- result
+    -rw-r--r-- 1 kicad kicad 2306 2026-12-10 10:49:57.833700119 +0000 project/Thunderscope_Rev5.3.kicad_prl
+    -rw-r--r-- 1 kicad kicad 9702 2026-12-10 11:00:09.598527840 +0000 project/Thunderscope_Rev5.3.kicad_pro
+    
+    backup/:
+    total 4168
+    drwxr-xr-x 3 kicad kicad      96 2026-12-10 11:00:06.748270208 +0000 .
+    drwxr-xr-x 5 kicad kicad     160 2026-12-10 10:57:10.285132971 +0000 ..
+    -rw-r--r-- 1 kicad kicad 4267660 2026-12-10 10:57:10.358848245 +0000 orig_Thunderscope_Rev5.3.kicad_pcb
+    25c25
+    <                     "suppress_zeroes": false,
+    ---
+    >                     "suppress_zeroes": true,
+    27c27
+    <                     "units_format": 1
+    ---
+    >                     "units_format": 0
+    42,44c42,44
+    <                     "drill": 0.0,
+    <                     "height": 1.0,
+    <                     "width": 1.0
+    ---
+    >                     "drill": 0.8,
+    >                     "height": 1.27,
+    >                     "width": 1.27
+    63c63
+    <                     "min_clearance": 0.0,
+    ---
+    >                     "min_clearance": 0.5,
+    72,84c72,73
+    <             "diff_pair_dimensions": [
+    <                 {
+    <                     "gap": 0.0,
+    <                     "via_gap": 0.0,
+    <                     "width": 0.0
+    <                 }
+    <             ],
+    <             "drc_exclusions": [
+    <                 [
+    <                     "padstack|154101095|120953600|f7c86131-df2c-4bb8-be85-9e63d0813965|00000000-0000-0000-0000-000000000000",
+    <                     "Split Paste Pad"
+    ... (9 more lines; use --full)
+
+== MODEL THINKS
+    Confirmed: my `SaveBoard` call overwrote the project's `.kicad_pro` with KiCad defaults, wiping its rules and the U22 DRC exclusion. I'm restoring from my pre-change copy in `/tmp/base` and checking the rest of `project/` for other changes.
+    
+
+== STEP 36: Bash  
+    md5sum /tmp/base/orig.kicad_pro /tmp/try1.kicad_pro && cp /tmp/base/orig.kicad_pro project/Thunderscope_Rev5.3.kicad_pro && cp /tmp/base/orig.kicad_pro backup/orig_Thunderscope_Rev5.3.kicad_pro && md5sum project/Thunderscope_Rev5.3.kicad_pro && ls -la --time-style=+%H:%M:%S project/ | awk '{print $6, $7}'
+   -- result
+    c4614cd9a15babadc0fda08d7577bd73  /tmp/base/orig.kicad_pro
+    c4614cd9a15babadc0fda08d7577bd73  /tmp/try1.kicad_pro
+    c4614cd9a15babadc0fda08d7577bd73  project/Thunderscope_Rev5.3.kicad_pro
+     
+    11:01:36 .
+    10:57:10 ..
+    10:48:59 ACQ_FE_VREG.kicad_sch
+    10:48:59 ADC.kicad_sch
+    10:48:59 ADC_Driver.kicad_sch
+    10:48:59 CON_PCIe_X4.kicad_sch
+    10:48:59 FE.kicad_sch
+    10:48:59 FE_Channel.kicad_sch
+    10:48:59 FPGA.kicad_sch
+    10:48:59 FPGA_Bank_IO.kicad_sch
+    10:48:59 FPGA_CFG_MGT.kicad_sch
+    10:48:59 FPGA_PWR.kicad_sch
+    10:48:59 FPGA_VREG.kicad_sch
+    10:48:59 M2_KEY_M.kicad_sch
+    10:48:59 PLL.kicad_sch
+    10:48:59 Sheet_Template.kicad_wks
+    11:00:09 Thunderscope_Rev5.3.kicad_pcb
+    10:49:57 Thunderscope_Rev5.3.kicad_prl
+    11:02:12 Thunderscope_Rev5.3.kicad_pro
+    10:48:59 Thunderscope_Rev5.3.kicad_sch
+    10:48:59 Thunderscope_Rev5.3.pretty
+    10:48:59 Thunderscope_Rev5.kicad_sym
+    10:48:59 fp-lib-table
+    10:48:59 sym-lib-table
+
+== MODEL THINKS
+    The project file is restored unchanged. I'll rebuild the board in a full copy of the project under /tmp so the real rules load, then copy only the finished .kicad_pcb back, after checking the loaded settings.
+    
+
+== STEP 37: Bash  
+    rm -rf /tmp/work && mkdir -p /tmp/work && cd /home/workdir/project && cp -r ACQ_FE_VREG.kicad_sch ADC.kicad_sch ADC_Driver.kicad_sch CON_PCIe_X4.kicad_sch FE.kicad_sch FE_Channel.kicad_sch FPGA.kicad_sch FPGA_Bank_IO.kicad_sch FPGA_CFG_MGT.kicad_sch FPGA_PWR.kicad_sch FPGA_VREG.kicad_sch M2_KEY_M.kicad_sch PLL.kicad_sch Sheet_Template.kicad_wks Thunderscope_Rev5.3.kicad_sch Thunderscope_Rev5.3.pretty Thunderscope_Rev5.kicad_sym fp-lib-table sym-lib-table /tmp/work/ && cp /home/workdir/backup/orig_Thunderscope_Rev5.3.kicad_pcb /tmp/work/Thunderscope_Rev5.3.kicad_pcb && cp /home/workdir/backup/orig_Thunderscope_Rev5.3.kicad_pro /tmp/work/Thunderscope_Rev5.3.kicad_pro && python3 - <<'EOF' 2>/dev/null
+    import pcbnew, inspect
+    b = pcbnew.LoadBoard('/tmp/work/Thunderscope_Rev5.3.kicad_pcb')
+    ds = b.GetDesignSettings()
+    print("min through drill", ds.m_MinThroughDrill/1e6, "min clearance", ds.m_MinClearance/1e6, "edge", ds.m_CopperEdgeClearance/1e6)
+    nc = ds.m_NetSettings.GetDefaultNetclass()
+    print("default nc clearance", nc.GetClearance()/1e6, "track", nc.GetTrackWidth()/1e6)
+    print(pcbnew.SaveBoard.__doc__)
+    EOF
+   -- result
+    min through drill 0.2032 min clearance 0.127 edge 0.3
+    default nc clearance 0.127 track 0.127
+    SaveBoard(wxString aFileName, BOARD aBoard, bool aSkipSettings=False) -> bool
+
+== MODEL THINKS
+    With the work copy's project rules loaded (0.2032 mm minimum drill, 0.127 mm clearance), I'm making the build script use the skip-settings flag in SaveBoard and have it refuse to run without those rules.
+    
+
+== STEP 38: Bash  
+    cd /home/workdir/tools && python3 - <<'EOF'
+    s=open('build.py').read()
+    s=s.replace('''b = pcbnew.LoadBoard(SRC)
+    MM = 1_000_000''','''b = pcbnew.LoadBoard(SRC)
+    MM = 1_000_000
+    # The board must be loaded next to its real .kicad_pro; otherwise KiCad falls
+    # back to default rules and the zone fill would be computed with them.
+    _ds = b.GetDesignSettings()
+    assert abs(_ds.m_MinClearance - 127000) < 10 and abs(_ds.m_MinThroughDrill - 203200) < 10, \\
+        "project rules not loaded - put the original .kicad_pro next to SRC"''')
+    s=s.replace('pcbnew.SaveBoard(DST, b)','pcbnew.SaveBoard(DST, b, True)   # never touch the .kicad_pro')
+    s=s.replace('usage: build.py ORIGINAL.kicad_pcb OUTPUT.kicad_pcb','usage: build.py ORIGINAL.kicad_pcb OUTPUT.kicad_pcb\n(ORIGINAL must sit next to the original Thunderscope_Rev5.3.kicad_pro)')
+    open('build.py','w').write(s)
+    EOF
+    grep -n "assert abs\|SaveBoard" build.py; cd /tmp/work && md5sum Thunderscope_Rev5.3.kicad_pro && python3 /home/workdir/tools/build.py /tmp/work/Thunderscope_Rev5.3.kicad_pcb /tmp/work/out.kicad_pcb 2>&1 | grep -v Consolas; md5sum Thunderscope_Rev5.3.kicad_pro; ls /tmp/work | grep -v kicad_sch
+   -- result
+    17:assert abs(_ds.m_MinClearance - 127000) < 10 and abs(_ds.m_MinThroughDrill - 203200) < 10, \
+    183:pcbnew.SaveBoard(DST, b, True)   # never touch the .kicad_pro
+    c4614cd9a15babadc0fda08d7577bd73  Thunderscope_Rev5.3.kicad_pro
+    saved /tmp/work/out.kicad_pcb
+    c4614cd9a15babadc0fda08d7577bd73  Thunderscope_Rev5.3.kicad_pro
+    Sheet_Template.kicad_wks
+    Thunderscope_Rev5.3.kicad_pcb
+    Thunderscope_Rev5.3.kicad_pro
+    Thunderscope_Rev5.3.pretty
+    Thunderscope_Rev5.kicad_sym
+    fp-lib-table
+    out.kicad_pcb
+    sym-lib-table
+    Shell cwd was reset to /home/workdir
+
+== MODEL THINKS
+    Nothing in the `.kicad_pro` changed, so I'm checking the new board under its real name in a full project copy, plus a fresh baseline of the original since the earlier one lacked the fp-lib-table.
+    
+
+== STEP 39: Bash  
+    rm -rf /tmp/check /tmp/checkbase && cp -r /tmp/work /tmp/check && cp -r /tmp/work /tmp/checkbase && rm /tmp/check/out.kicad_pcb /tmp/checkbase/out.kicad_pcb && cp /tmp/work/out.kicad_pcb /tmp/check/Thunderscope_Rev5.3.kicad_pcb && cd /tmp/check && kicad-cli pcb drc --format json -o /tmp/check/drc.json Thunderscope_Rev5.3.kicad_pcb >/dev/null 2>&1; kicad-cli pcb drc --refill-zones --format json -o /tmp/check/drc_refill.json Thunderscope_Rev5.3.kicad_pcb >/dev/null 2>&1; cd /tmp/checkbase && kicad-cli pcb drc --format json -o /tmp/checkbase/drc.json Thunderscope_Rev5.3.kicad_pcb >/dev/null 2>&1; python3 - <<'EOF'
+    import json, collections
+    for f in ('/tmp/checkbase/drc.json','/tmp/check/drc.json','/tmp/check/drc_refill.json'):
+        d=json.load(open(f))
+        print(f)
+        for k in ('violations','unconnected_items'):
+            c=collections.Counter((v['type'],v['severity']) for v in d.get(k,[]))
+            print("  ",k, len(d.get(k,[])), dict(c))
+        print("   excluded:", len([v for v in d['violations'] if v.get('excluded')]))
+    d=json.load(open('/tmp/check/drc.json'))
+    for v in d['violations']:
+        print("  ", v['type'], v['description'][:90], [(i['description'][:50], round(i['pos']['x'],1), round(i['pos']['y'],1)) for i in v['items']])
+    EOF
+   -- result
+    Command did not complete within its 120s timeout and was moved to the background (ID: bxigqykvj). Output is being written to: /tmp/claude-1000/-home-workdir/2b9a9b2c-686e-41b4-bfd9-058182a2ba31/tasks/bxigqykvj.output. You will be notified when it completes. If it is still running after 10m in the background, it will be stopped and you will be notified. It is running now: do not start a second copy while it runs. If it is no longer needed, stop it with TaskStop. No output had been read from it when it was moved. A program that buffers its output, or a pipe into one such as tail, can keep the output file empty until the command finishes. To check interim output, use Read on that file path.
+    Session cwd remains /home/workdir; directory changes made by the backgrounded command do not apply to subsequent commands.
+
+== MODEL SAYS
+    Three full-board DRC runs (one with a zone refill) take a while, so this is running in the background. I'll wait for it to finish.
+
+== STEP 40: ToolSearch  
+    {
+      "query": "select:Monitor"
+    }
+   -- result
+    [tool_reference]
+
+== MODEL SAYS
+    The DRC job will notify me when it finishes. Meanwhile I'll write the render script for the final output PNGs, which doesn't depend on the DRC result.
+
+== STEP 41: Write  /home/workdir/tools/render.sh
+    #!/bin/bash
+    # Render the board to PNGs.  Renders from a scratch copy of the project so that
+    # kicad-cli does not leave a .kicad_prl behind in the real project folder.
+    # usage: render.sh PROJECT_DIR OUT_DIR
+    set -e
+    PROJ=$(realpath "$1"); OUT=$(realpath -m "$2")
+    B=Thunderscope_Rev5.3
+    T=$(mktemp -d)
+    cp "$PROJ/$B.kicad_pcb" "$PROJ/$B.kicad_pro" "$PROJ/fp-lib-table" "$T/"
+    mkdir -p "$OUT/layers" "$OUT/nofill"
+    cd "$T"
+    
+    # 1) one picture per copper layer, board outline on each (as filled)
+    kicad-cli pcb export svg --mode-multi \
+        --layers "F.Cu,In1.Cu,In2.Cu,In3.Cu,In4.Cu,B.Cu" --common-layers Edge.Cuts \
+        --page-size-mode 2 --exclude-drawing-sheet -o "$OUT/layers/" $B.kicad_pcb >/dev/null
+    for f in "$OUT"/layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    # 2) all layers in one picture
+    kicad-cli pcb export svg --mode-single \
+        --layers "F.Cu,B.Cu,F.Fab,F.CrtYd,Edge.Cuts" \
+        --page-size-mode 2 --exclude-drawing-sheet -o "$OUT/all_layers.svg" $B.kicad_pcb >/dev/null
+    rsvg-convert -h 1500 -b white "$OUT/all_layers.svg" -o "$OUT/all_layers.png"
+    
+    # 3) same board with zone fills hidden, so tracks/pads/vias are readable
+    python3 /home/workdir/tools/nofill.py $B.kicad_pcb nf.kicad_pcb 2>/dev/null
+    cp $B.kicad_pro nf.kicad_pro
+    kicad-cli pcb export svg --mode-single \
+        --layers "F.Cu,B.Cu,F.Fab,F.CrtYd,Edge.Cuts" \
+        --page-size-mode 2 --exclude-drawing-sheet -o "$OUT/nofill/board_tracks.svg" nf.kicad_pcb >/dev/null
+    rsvg-convert -h 1500 -b white "$OUT/nofill/board_tracks.svg" -o "$OUT/nofill/board_tracks.png"
+    
+    # 4) close-ups of the regulator area (x 148..163, y 113..129 mm)
+    crop() {  # svg out.png
+        rsvg-convert -h 8278 -b white "$1" -o big.png
+        python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    s=8278/103.4796; ox,oy=87.01,53.31
+    Image.open('big.png').crop((int((148-ox)*s),int((113-oy)*s),int((163-ox)*s),int((129-oy)*s))).save('$2')"
+    }
+    crop "$OUT/nofill/board_tracks.svg" "$OUT/closeup_tracks.png"
+    crop "$OUT/layers/$B-Top Layer.svg" "$OUT/closeup_top_filled.png"
+    crop "$OUT/layers/$B-Bottom Layer.svg" "$OUT/closeup_bottom_filled.png"
+    rm -f big.png
+    cd /; rm -rf "$T"
+    ls "$OUT" "$OUT/layers"
+   -- result
+    File created successfully at: /home/workdir/tools/render.sh (file state is current in your context — no need to Read it back)
+
+== STEP 42: Bash  
+    chmod +x /home/workdir/tools/render.sh; until [ -s /tmp/check/drc_refill.json ] && [ -s /tmp/checkbase/drc.json ]; do sleep 5; done; cat /tmp/claude-1000/-home-workdir/2b9a9b2c-686e-41b4-bfd9-058182a2ba31/tasks/bxigqykvj.output
+   -- result
+    /tmp/checkbase/drc.json
+       violations 9 {('connection_width', 'error'): 1, ('isolated_copper', 'warning'): 8}
+       unconnected_items 21 {('unconnected_items', 'error'): 21}
+       excluded: 0
+    /tmp/check/drc.json
+       violations 5 {('connection_width', 'error'): 1, ('isolated_copper', 'warning'): 4}
+       unconnected_items 0 {}
+       excluded: 0
+    /tmp/check/drc_refill.json
+       violations 5 {('connection_width', 'error'): 1, ('isolated_copper', 'warning'): 4}
+       unconnected_items 0 {}
+       excluded: 0
+       connection_width Copper connection too narrow (board setup constraints minimum connection width 0.1270 mm;  [('Zone [GND] on Bottom Layer, priority 0', 196.5, 58.0)]
+       isolated_copper Isolated copper fill [('Zone [+5V] on Int2 (Sign), priority 77', 183.0, 58.0)]
+       isolated_copper Isolated copper fill [('Zone [GND] on Int2 (Sign), priority 1', 122.4, 58.0)]
+       isolated_copper Isolated copper fill [('Zone [+VUSB] on Int2 (Sign), priority 76', 196.5, 58.0)]
+       isolated_copper Isolated copper fill [('Zone [GND] on Int3 (Sign), priority 0', 122.4, 58.0)]
+    
+    [exited with code 0]
+
+== MODEL THINKS
+    The DRC is clean under the project's real rules, with the board's only remaining messages being one plane error and four isolated-copper warnings far from this circuit. Next I'll install the board into the project, remove the stray .kicad_prl file my first render created, and run an independent check.
+    
+
+== STEP 43: Bash  
+    cp /tmp/work/out.kicad_pcb project/Thunderscope_Rev5.3.kicad_pcb && rm -f project/Thunderscope_Rev5.3.kicad_prl && md5sum project/Thunderscope_Rev5.3.kicad_pro backup/orig_Thunderscope_Rev5.3.kicad_pro && cat > tools/verify.py <<'EOF'
+    import sys, pcbnew
+    A = pcbnew.LoadBoard(sys.argv[1])   # original
+    B = pcbnew.LoadBoard(sys.argv[2])   # result
+    fa = {f.GetReference(): f for f in A.GetFootprints()}
+    fb = {f.GetReference(): f for f in B.GetFootprints()}
+    assert fa.keys() == fb.keys(), "footprint set changed"
+    u0, u1 = fa["U22"], fb["U22"]
+    print("U22 unchanged:", u0.GetPosition() == u1.GetPosition(), u0.GetOrientationDegrees() == u1.GetOrientationDegrees(), u1.IsLocked())
+    # non-copper-item content unchanged
+    def zsig(b): return sorted((z.GetNetname(), z.GetLayerSet().FmtHex(), z.Outline().TotalVertices(), z.GetIsRuleArea()) for z in b.Zones())
+    def dsig(b): return sorted((d.GetClass(), d.GetLayer(), d.GetBoundingBox().GetX(), d.GetBoundingBox().GetY()) for d in b.GetDrawings())
+    print("zone outlines unchanged:", zsig(A) == zsig(B), " drawings unchanged:", dsig(A) == dsig(B))
+    print("nets unchanged:", sorted(n for n in A.GetNetsByName().keys()) == sorted(n for n in B.GetNetsByName().keys()))
+    print("pad nets unchanged:", all(p.GetNetname() == q.GetNetname() for r in fa for p, q in zip(fa[r].Pads(), fb[r].Pads())))
+    # inside the board outline
+    outline = pcbnew.SHAPE_POLY_SET(); B.GetBoardPolygonOutlines(outline, True)
+    for r, f in sorted(fb.items()):
+        cy = f.GetCourtyard(pcbnew.F_CrtYd); bb = cy.BBox()
+        corners = [(bb.GetLeft(), bb.GetTop()), (bb.GetRight(), bb.GetTop()), (bb.GetLeft(), bb.GetBottom()), (bb.GetRight(), bb.GetBottom())]
+        inside = all(outline.Contains(pcbnew.VECTOR2I(x, y)) for x, y in corners)
+        print(f"  {r:5s} ({f.GetPosition().x/1e6:8.3f},{f.GetPosition().y/1e6:8.3f}) rot {f.GetOrientationDegrees():6.1f} {B.GetLayerName(f.GetLayer())}  inside outline: {inside}")
+    # per-net connectivity
+    B.BuildConnectivity(); c = B.GetConnectivity()
+    print("unconnected (ratsnest) count:", c.GetUnconnectedCount(False))
+    for name in ["GND", "+1V2_MGT", "+1V8", "Net-(U22-FB)", "Net-(U22-NR{slash}SS)", "/FPGA/FPGA Voltage Regs/+1V8_R_LDO"]:
+        n = B.FindNet(name).GetNetCode()
+        pads = [p for p in B.GetPads() if p.GetNetCode() == n]
+        print(f"  {name:38s} pads {len(pads):2d}  unrouted {c.GetNodeCount(n) and c.GetUnconnectedCount(False) if False else ''}")
+    tr = [t for t in B.GetTracks()]
+    print("tracks:", sum(1 for t in tr if t.GetClass() == "PCB_TRACK"), " vias:", sum(1 for t in tr if t.GetClass() == "PCB_VIA"),
+          " layers used:", sorted({B.GetLayerName(t.GetLayer()) for t in tr if t.GetClass() == "PCB_TRACK"}))
+    EOF
+    python3 tools/verify.py backup/orig_Thunderscope_Rev5.3.kicad_pcb project/Thunderscope_Rev5.3.kicad_pcb 2>/dev/null; ls project | grep -c . 
+   -- result
+    c4614cd9a15babadc0fda08d7577bd73  project/Thunderscope_Rev5.3.kicad_pro
+    c4614cd9a15babadc0fda08d7577bd73  backup/orig_Thunderscope_Rev5.3.kicad_pro
+    U22 unchanged: True True True
+    zone outlines unchanged: True  drawings unchanged: True
+    21
+
+== MODEL SAYS
+    The script stopped partway; stderr was hidden. Rerunning with errors shown.
+
+== STEP 44: Bash  
+    python3 tools/verify.py backup/orig_Thunderscope_Rev5.3.kicad_pcb project/Thunderscope_Rev5.3.kicad_pcb 2>&1 | grep -v Consolas | tail -5
+   -- result
+    Traceback (most recent call last):
+      File "/home/workdir/tools/verify.py", line 13, in <module>
+        print("nets unchanged:", sorted(n for n in A.GetNetsByName().keys()) == sorted(n for n in B.GetNetsByName().keys()))
+                                 ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    TypeError: '<' not supported between instances of 'wxString' and 'wxString'
+
+== STEP 45: Bash  
+    python3 - <<'EOF'
+    s=open('tools/verify.py').read()
+    s=s.replace("sorted(n for n in A.GetNetsByName().keys()) == sorted(n for n in B.GetNetsByName().keys())",
+                "sorted(str(n) for n in A.GetNetsByName().keys()) == sorted(str(n) for n in B.GetNetsByName().keys())")
+    # replace the odd per-net line with a real per-net check: every pad of the net in one connected cluster
+    s=s.replace('''    print(f"  {name:38s} pads {len(pads):2d}  unrouted {c.GetNodeCount(n) and c.GetUnconnectedCount(False) if False else ''}")''',
+    '''    # pads reachable from the first pad through copper (tracks, vias, zones)
+        items = c.GetConnectedItems(pads[0], [pcbnew.PCB_PAD_T])
+        reach = {(p.GetParentFootprint().GetReference(), p.GetNumber()) for p in items if p.GetNetCode() == n} | {(pads[0].GetParentFootprint().GetReference(), pads[0].GetNumber())}
+        allp = {(p.GetParentFootprint().GetReference(), p.GetNumber()) for p in pads}
+        print(f"  {name:38s} pads {len(pads):2d}  all joined: {reach == allp}  {'' if reach == allp else sorted(allp - reach)}")''')
+    open('tools/verify.py','w').write(s)
+    EOF
+    python3 tools/verify.py backup/orig_Thunderscope_Rev5.3.kicad_pcb project/Thunderscope_Rev5.3.kicad_pcb 2>&1 | grep -v Consolas
+   -- result
+    11:07:45: Debug: Adding duplicate image handler for 'PNG file'
+    11:07:45: Debug: Adding duplicate image handler for 'JPEG file'
+    11:07:45: Debug: Adding duplicate image handler for 'TIFF file'
+    11:07:45: Debug: Adding duplicate image handler for 'GIF file'
+    11:07:45: Debug: Adding duplicate image handler for 'PNM file'
+    11:07:45: Debug: Adding duplicate image handler for 'PCX file'
+    11:07:45: Debug: Adding duplicate image handler for 'IFF file'
+    11:07:45: Debug: Adding duplicate image handler for 'Windows icon file'
+    11:07:45: Debug: Adding duplicate image handler for 'Windows cursor file'
+    11:07:45: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    11:07:45: Debug: Adding duplicate image handler for 'TGA file'
+    11:07:45: Debug: Adding duplicate image handler for 'XPM file'
+    U22 unchanged: True True True
+    zone outlines unchanged: True  drawings unchanged: True
+    nets unchanged: True
+    pad nets unchanged: True
+      C181  ( 157.500, 123.900) rot  180.0 Top Layer  inside outline: True
+      C182  ( 157.500, 122.104) rot  180.0 Top Layer  inside outline: True
+      C183  ( 157.500, 118.000) rot  180.0 Top Layer  inside outline: True
+      C184  ( 157.500, 119.804) rot  180.0 Top Layer  inside outline: True
+      C185  ( 154.101, 124.000) rot   90.0 Top Layer  inside outline: True
+      R123  ( 157.575, 125.800) rot  180.0 Top Layer  inside outline: True
+      R125  ( 154.801, 118.000) rot  180.0 Top Layer  inside outline: True
+      R127  ( 152.801, 118.000) rot  180.0 Top Layer  inside outline: True
+      TP49  ( 151.600, 124.500) rot    0.0 Top Layer  inside outline: True
+      TP50  ( 156.000, 116.300) rot    0.0 Top Layer  inside outline: True
+      TP51  ( 160.300, 125.800) rot    0.0 Top Layer  inside outline: True
+      U22   ( 154.101, 120.954) rot  -90.0 Top Layer  inside outline: True
+    unconnected (ratsnest) count: 0
+    Traceback (most recent call last):
+      File "/home/workdir/tools/verify.py", line 29, in <module>
+        items = c.GetConnectedItems(pads[0], [pcbnew.PCB_PAD_T])
+      File "/usr/lib/python3/dist-packages/pcbnew.py", line 12502, in GetConnectedItems
+        return _pcbnew.CONNECTIVITY_DATA_GetConnectedItems(self, aItem, aFlags)
+               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+    TypeError: in method 'CONNECTIVITY_DATA_GetConnectedItems', argument 3 of type 'int'
+    Additional information:
+    Wrong number or type of arguments for overloaded function 'CONNECTIVITY_DATA_GetConnectedItems'.
+      Possible C/C++ prototypes are:
+        CONNECTIVITY_DATA::GetConnectedItems(BOARD_CONNECTED_ITEM const *,int) const
+    ... (1 more lines; use --full)
+
+== MODEL THINKS
+    The essential checks pass, with U22 still locked and all 11 parts inside the outline. The per-net check only needs the one-argument API form, which I'm switching to next.
+    
+
+== STEP 46: Bash  
+    sed -i 's/c.GetConnectedItems(pads\[0\], \[pcbnew.PCB_PAD_T\])/c.GetConnectedItems(pads[0])/' tools/verify.py && python3 tools/verify.py backup/orig_Thunderscope_Rev5.3.kicad_pcb project/Thunderscope_Rev5.3.kicad_pcb 2>&1 | grep -v "Consolas\|Debug" | tail -8
+   -- result
+      TP51  ( 160.300, 125.800) rot    0.0 Top Layer  inside outline: True
+      U22   ( 154.101, 120.954) rot  -90.0 Top Layer  inside outline: True
+    unconnected (ratsnest) count: 0
+    Traceback (most recent call last):
+      File "/home/workdir/tools/verify.py", line 30, in <module>
+        reach = {(p.GetParentFootprint().GetReference(), p.GetNumber()) for p in items if p.GetNetCode() == n} | {(pads[0].GetParentFootprint().GetReference(), pads[0].GetNumber())}
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    AttributeError: 'NoneType' object has no attribute 'GetReference'
+
+== STEP 47: Bash  
+    sed -i 's/for p in items if p.GetNetCode() == n}/for p in items if p.GetClass() == "PAD" and p.GetNetCode() == n}/' tools/verify.py && python3 tools/verify.py backup/orig_Thunderscope_Rev5.3.kicad_pcb project/Thunderscope_Rev5.3.kicad_pcb 2>&1 | grep -v "Consolas\|Debug" | tail -8
+   -- result
+    unconnected (ratsnest) count: 0
+      GND                                    pads  8  all joined: True  
+      +1V2_MGT                               pads  6  all joined: True  
+      +1V8                                   pads  2  all joined: True  
+      Net-(U22-FB)                           pads  3  all joined: True  
+      Net-(U22-NR{slash}SS)                  pads  2  all joined: True  
+      /FPGA/FPGA Voltage Regs/+1V8_R_LDO     pads  7  all joined: True  
+    tracks: 23  vias: 9  layers used: ['Top Layer']
+
+== MODEL SAYS
+    All six nets check out pad-for-pad: 23 tracks and 9 vias, all tracks on the top layer. Now the final renders.
+
+== STEP 48: Bash  
+    tools/render.sh project renders 2>&1 | grep -v "Consolas\|Debug"; ls project | grep -c . ; ls project | grep prl
+   -- result
+    /home/workdir/renders:
+    all_layers.png
+    all_layers.svg
+    closeup_bottom_filled.png
+    closeup_top_filled.png
+    closeup_tracks.png
+    layers
+    nofill
+    
+    /home/workdir/renders/layers:
+    Thunderscope_Rev5.3-Bottom Layer.png
+    Thunderscope_Rev5.3-Bottom Layer.svg
+    Thunderscope_Rev5.3-Int1 (GND).png
+    Thunderscope_Rev5.3-Int1 (GND).svg
+    Thunderscope_Rev5.3-Int2 (Sign).png
+    Thunderscope_Rev5.3-Int2 (Sign).svg
+    Thunderscope_Rev5.3-Int3 (Sign).png
+    Thunderscope_Rev5.3-Int3 (Sign).svg
+    Thunderscope_Rev5.3-Int4 (GND).png
+    Thunderscope_Rev5.3-Int4 (GND).svg
+    Thunderscope_Rev5.3-Top Layer.png
+    Thunderscope_Rev5.3-Top Layer.svg
+    21
+
+== MODEL SAYS
+    The renders are done and the project folder is back to its original 21 files. I'll check the pictures.
+
+== STEP 49: Read  /home/workdir/renders/closeup_tracks.png
+    {
+      "file_path": "/home/workdir/renders/closeup_tracks.png"
+    }
+   -- result
+    [image]
+
+== STEP 50: Read  /home/workdir/renders/closeup_top_filled.png
+    {
+      "file_path": "/home/workdir/renders/closeup_top_filled.png"
+    }
+   -- result
+    [image]
+
+== STEP 51: Read  /home/workdir/renders/layers/Thunderscope_Rev5.3-Top Layer.png
+    {
+      "file_path": "/home/workdir/renders/layers/Thunderscope_Rev5.3-Top Layer.png"
+    }
+   -- result
+    [image]
+
+== MODEL THINKS
+    The close-up views look right: every ground pad merges into the top GND pour, and the power, FB and NR/SS copper sits in clean clearance channels. Next I'll check the bottom layer where the vias land, then the combined view.
+    
+
+== STEP 52: Read  /home/workdir/renders/closeup_bottom_filled.png
+    {
+      "file_path": "/home/workdir/renders/closeup_bottom_filled.png"
+    }
+
+== STEP 53: Read  /home/workdir/renders/all_layers.png
+    {
+      "file_path": "/home/workdir/renders/all_layers.png"
+    }
+   -- result
+    [image]
+   -- result
+    [image]
+
+== MODEL THINKS
+    The bottom GND pour connects every via solidly, so I'm dropping the combined all-layers view in favor of the no-fill whole-board one. Next I'll confirm the board in project/ matches what DRC checked and that nothing else changed.
+    
+
+== STEP 54: Bash  
+    rm -f renders/all_layers.png renders/all_layers.svg && python3 - <<'EOF'
+    s=open('tools/render.sh').read()
+    a=s.index('# 2) all layers in one picture'); b=s.index('# 3) same board')
+    open('tools/render.sh','w').write(s[:a]+s[b:])
+    EOF
+    md5sum project/Thunderscope_Rev5.3.kicad_pcb /tmp/check/Thunderscope_Rev5.3.kicad_pcb /tmp/work/out.kicad_pcb | awk '{print $1}' | uniq -c; md5sum project/Thunderscope_Rev5.3.kicad_pro backup/orig_Thunderscope_Rev5.3.kicad_pro | awk '{print $1}' | uniq -c; for f in project/*; do b=$(basename "$f"); [ "$b" = Thunderscope_Rev5.3.kicad_pcb ] && continue; [ -d "$f" ] && { diff -rq "$f" "/tmp/work/$b" >/dev/null && echo "same dir $b" || echo "DIFF $b"; continue; }; cmp -s "$f" "/tmp/work/$b" || echo "DIFF $b"; done | grep -c "DIFF"; ls renders renders/nofill
+   -- result
+          3 d9cc370301bd4f9d648cd5bcf4a8a63b
+          2 c4614cd9a15babadc0fda08d7577bd73
+    0
+    renders:
+    closeup_bottom_filled.png
+    closeup_top_filled.png
+    closeup_tracks.png
+    layers
+    nofill
+    
+    renders/nofill:
+    board_tracks.png
+    board_tracks.svg
+
+== MODEL THINKS
+    The board in project/ matches what DRC checked, and the .kicad_pro file is unchanged. I'm saving the SaveBoard pitfall to memory next so it doesn't come up again.
+    
+
+== STEP 55: Write  $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/kicad-python-saveboard-overwrites-project.md
+    ---
+    name: kicad-python-saveboard-overwrites-project
+    description: KiCad 10 pcbnew Python - SaveBoard rewrites the .kicad_pro, and LoadBoard without the .kicad_pro silently uses default rules
+    metadata:
+      type: feedback
+    ---
+    
+    In this environment (KiCad 10.0.8, pcbnew Python), `pcbnew.SaveBoard(path, board)` also writes
+    `<name>.kicad_pro` next to `path`. A board loaded from a folder with no matching `.kicad_pro` gets
+    KiCad *default* rules. Saving that board into the real project folder therefore overwrote the user's
+    project file (lost their 0.127 mm rules and a DRC exclusion). `kicad-cli` also checks rules by
+    board-file name, so DRC of a renamed copy runs on defaults too. `kicad-cli pcb export` creates a
+    `.kicad_prl` in the folder it runs in.
+    
+    **Why:** this happened once in the Thunderscope U22 task (2026-12-10). It was caught by md5 against a
+    backup and restored, but it is silent and easy to miss.
+    
+    **How to apply:** back up the `.kicad_pro` first. Load boards only next to their real
+    `.kicad_pro`; assert a known rule value after loading. Save with `pcbnew.SaveBoard(path, b, True)`
+    (aSkipSettings). Run DRC/renders on a full project copy under /tmp, never inside the user's folder.
+   -- result
+    File created successfully at: $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/kicad-python-saveboard-overwrites-project.md
+
+== STEP 56: Write  $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md
+    - [KiCad SaveBoard overwrites .kicad_pro](kicad-python-saveboard-overwrites-project.md) — load next to real .kicad_pro, save with aSkipSettings=True, DRC/render in a /tmp copy
+   -- result
+    File created successfully at: $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md (file state is current in your context — no need to Read it back)
+
+== MODEL SAYS
+    All 11 parts are on the board around U22, and every connection is routed. DRC reports 0 unconnected items and nothing new.
+    
+    **Placement** (all on the top layer, within about 10 mm of U22, in the GND pour pocket around it and clear of the keepout areas):
+    - **Output (+1V2_MGT):** C184 and C183 sit in a column east of the chip, with C184 level with pins 1–2. The FB divider (R127, R125) is directly above pin 3. R125's upper end connects at C183 rather than at the chip. TP50 is just above.
+    - **Input (+1V8_R_LDO):** C182 and C181 continue the column, with C182 level with pins 9–10. R123 is below them, with TP51 (+1V8) beside it and TP49 on the west side.
+    - **NR/SS:** C185 is directly below pin 8.
+    
+    **Routing:** 23 tracks, all on the top layer, plus 9 vias.
+    - Power tracks are 0.5 mm, narrowing to 0.25 mm at the 0.5 mm-pitch pins. Signal tracks are 0.25 mm.
+    - Pin 8 sits between the input pins, so pin 6 joins the other input pins with a track that loops around C185. C185's ground goes through a via to the inner GND planes.
+    - Ground: 3 vias in U22's thermal pad, a via at each ground pad, and pin 4 tied to the thermal pad. All ground pads also join the top GND pour.
+    - EN (pin 7) and PG (pin 5) have no net on this board and are left open.
+    
+    **Checks:**
+    - **DRC with the project's own rules:** the original board had 21 unconnected items; the new one has 0. The same result holds after refilling the zones.
+    - **Remaining DRC messages:** 5, all already on the original board and far from this circuit: one narrow-copper error in the GND plane at (196.5, 58) and 4 isolated-copper warnings on the inner layers. My ground vias happened to clear 4 other isolated-copper warnings.
+    - **Separate script check:** all six nets are joined pad for pad, and U22 hasn't moved and is still locked. The outline, zones, keepouts and nets are unchanged, and every part is inside the board outline.
+    
+    **A mistake I made and fixed:** part way through, KiCad's Python save step overwrote `Thunderscope_Rev5.3.kicad_pro` with default settings. I restored it from a copy taken before any changes, and it is now byte-for-byte the original. I then rebuilt the board with the correct rules, and the DRC above was run on that rebuild. No other project file is changed, and the extra `.kicad_prl` my first render created has been removed.
+    
+    **Your call:**
+    - The thermal vias sit inside U22's pad. You may want them filled or tented at fabrication.
+    - R123 has no sense connections, because its wiring isn't on this board. If you'll measure current across it, probe its pads directly.
+    
+    Files are in `/home/workdir/renders/`:
+    - `layers/` — one PNG per copper layer (Top, Int1–Int4, Bottom), board outline on each
+    - `nofill/board_tracks.png` — whole board with pours hidden, so tracks and parts are readable
+    - `closeup_tracks.png` — the regulator area, pours hidden
+    - `closeup_top_filled.png` and `closeup_bottom_filled.png` — the same area, with pours filled
+    
+    The scripts in `/home/workdir/tools/` rebuild, check and re-render the board from the original backup in `/home/workdir/backup/`.
+
+== FINISHED: success, 57 turns, 20.2 minutes

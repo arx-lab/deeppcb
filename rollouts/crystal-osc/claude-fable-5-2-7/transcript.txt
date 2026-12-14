@@ -1,0 +1,1647 @@
+== PROMPT
+    The KiCad 10 project in `project/` has a board, `reform2-motherboard30.kicad_pcb`. The board is empty apart from its outline, its layer stack, its supply and ground planes, and 5 parts.
+    
+    One part, U15, is placed and locked: leave it where it is. The other 4 parts stand in rows below the board outline:
+    
+    C8, C10, R61, Y1
+    
+    Place them on the board, and route every connection between the parts on the board.
+    
+    The schematic in the project is that of the whole design these parts come from. Only the parts named here are on this board. A pin that was connected only to a part that is not here has no net on this board.
+    
+    When done, output PNG renders that show the result.
+    
+    ## Viewing the board
+    
+    You can look at pictures of the board. Make a PNG file, then open it with your file-reading tool: it is shown
+    to you as a picture.
+    
+    One picture for each copper layer, with the board outline on each. Use your board's file name and list the
+    copper layers it has:
+    
+        kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu --common-layers Edge.Cuts \
+            --page-size-mode 2 --exclude-drawing-sheet -o layers/ BOARD.kicad_pcb
+        for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done
+    
+    For several layers in one picture, use `--mode-single` and give a file name: `-o all.svg`. In this mode there
+    is no `--common-layers`: put every layer you want in `--layers`.
+    
+    For a closer look at one area, make a larger picture and cut the area out of it. The picture covers the board
+    from edge to edge. The four numbers are pixels in the larger picture: left, top, right, bottom.
+    
+        rsvg-convert -h 6000 -b white layers/BOARD-F_Cu.svg -o big.png
+        python3 -c "from PIL import Image; Image.open('big.png').crop((1000, 2000, 2500, 3200)).save('area.png')"
+
+== SESSION: model claude-fable-5-2, Claude Code 2.1.334, 20 tools, 0 connectors
+
+== STEP 1: Bash  List project files and memory index
+    ls -la && ls -la project/ && cat $KICAD_HOME/$CLAUDE_PROJECTS/-home-workdir/memory/MEMORY.md 2>/dev/null
+   -- result
+    Exit code 1
+    total 8
+    drwxr-xr-x  3 kicad kicad   96 Dec 10 20:47 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x 19 kicad kicad  608 Dec 10 20:47 project
+    total 3004
+    drwxr-xr-x 19 kicad kicad    608 Dec 10 20:47 .
+    drwxr-xr-x  3 kicad kicad     96 Dec 10 20:47 ..
+    drwxr-xr-x 47 kicad kicad   1504 Dec 10 20:47 footprints
+    drwxr-xr-x 16 kicad kicad    512 Dec 10 20:47 lib
+    -rw-r--r--  1 kicad kicad 189407 Dec 10 20:47 reform2-audio.kicad_sch
+    -rw-r--r--  1 kicad kicad 183500 Dec 10 20:47 reform2-display.kicad_sch
+    -rw-r--r--  1 kicad kicad  99550 Dec 10 20:47 reform2-eth.kicad_sch
+    -rw-r--r--  1 kicad kicad 104678 Dec 10 20:47 reform2-hdmi.kicad_sch
+    -rw-r--r--  1 kicad kicad 229880 Dec 10 20:47 reform2-lpc.kicad_sch
+    -rw-r--r--  1 kicad kicad 416791 Dec 10 20:47 reform2-motherboard30.kicad_pcb
+    -rw-r--r--  1 kicad kicad  19475 Dec 10 20:47 reform2-motherboard30.kicad_pro
+    -rw-r--r--  1 kicad kicad 282331 Dec 10 20:47 reform2-motherboard30.kicad_sch
+    -rw-r--r--  1 kicad kicad 252627 Dec 10 20:47 reform2-pcie.kicad_sch
+    -rw-r--r--  1 kicad kicad 370690 Dec 10 20:47 reform2-power.kicad_sch
+    -rw-r--r--  1 kicad kicad 270333 Dec 10 20:47 reform2-regulators.kicad_sch
+    -rw-r--r--  1 kicad kicad  82982 Dec 10 20:47 reform2-sd.kicad_sch
+    -rw-r--r--  1 kicad kicad 228567 Dec 10 20:47 reform2-usb-c.kicad_sch
+    -rw-r--r--  1 kicad kicad 245210 Dec 10 20:47 reform2-usb.kicad_sch
+    -rw-r--r--  1 kicad kicad  75856 Dec 10 20:47 reform2-usbpwr.kicad_sch
+
+== STEP 2: Bash  Inspect board contents with pcbnew
+    cd /home/workdir/project && python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    print(pcbnew.Version())
+    bb = b.GetBoardEdgesBoundingBox()
+    print('edges bbox', pcbnew.ToMM(bb.GetX()), pcbnew.ToMM(bb.GetY()), pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom()))
+    print('copper layers', b.GetCopperLayerCount())
+    for l in b.GetEnabledLayers().Seq():
+        if pcbnew.IsCopperLayer(l): print(l, b.GetLayerName(l), b.GetLayerType(l))
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        print(fp.GetReference(), fp.GetValue(), fp.GetFPID().GetUniStringLibItemName(), pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), fp.GetOrientationDegrees(), 'locked' if fp.IsLocked() else '', b.GetLayerName(fp.GetLayer()))
+        for pad in fp.Pads():
+            pp = pad.GetPosition()
+            print('   ', pad.GetNumber(), pad.GetNetname(), pcbnew.ToMM(pp.x), pcbnew.ToMM(pp.y), pcbnew.ToMM(pad.GetSize().x), pcbnew.ToMM(pad.GetSize().y), pad.GetAttribute(), pad.GetPinFunction())
+    print('tracks', len(b.GetTracks()))
+    print('zones')
+    for z in b.Zones():
+        print(z.GetNetname(), b.GetLayerName(z.GetLayer()), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], z.GetZoneName(), z.IsFilled(), z.GetIsRuleArea(), z.GetAssignedPriority(), pcbnew.ToMM(z.GetLocalClearance().value() if z.GetLocalClearance() else 0), z.GetBoundingBox().GetX()/1e6, z.GetBoundingBox().GetY()/1e6, z.GetBoundingBox().GetRight()/1e6, z.GetBoundingBox().GetBottom()/1e6)
+    for d in b.GetDrawings():
+        print(d.GetClass(), b.GetLayerName(d.GetLayer()), d.GetBoundingBox().GetX()/1e6, d.GetBoundingBox().GetY()/1e6, d.GetBoundingBox().GetRight()/1e6, d.GetBoundingBox().GetBottom()/1e6)
+    EOF
+   -- result
+    Exit code 1
+    10.0.8
+    edges bbox 39.475 39.975 315.525 133.525
+    copper layers 6
+    0 F.Cu 0
+    2 B.Cu 0
+    4 GND.Cu 1
+    6 Signal.Cu 0
+    8 Power.Cu 1
+    10 GND2.Cu 1
+    C8 18pF C_0603_1608Metric 41.0 146.3 0.0  F.Cu
+        1 Net-(U15-XO) 40.2125 146.3 0.875 0.95 1 
+        2 GND 41.7875 146.3 0.875 0.95 1 
+    Y1 24MHz Crystal_SMD_Abracon_ABM8G-4Pin_3.2x2.5mm 55.27 147.27 0.0  F.Cu
+        1 Net-(U15-XO) 54.17 148.12 1.4 1.2 1 1
+        2 GND 56.37 148.12 1.4 1.2 1 2
+        3 Net-(U15-XI) 56.37 146.42 1.4 1.2 1 3
+        4 GND 54.17 146.42 1.4 1.2 1 4
+    C10 18pF C_0603_1608Metric 45.55 146.3 0.0  F.Cu
+        1 Net-(U15-XI) 44.7625 146.3 0.875 0.95 1 
+        2 GND 46.3375 146.3 0.875 0.95 1 
+    U15 TUSB8041 QFN-64-1EP_9x9mm_P0.5mm_EP6x6mm_ThermalVias 85.75 110.0 -90.0 locked F.Cu
+          87.8125 107.9375 1.209339 1.209339 1 
+          86.4375 107.9375 1.209339 1.209339 1 
+          85.0625 107.9375 1.209339 1.209339 1 
+          83.6875 107.9375 1.209339 1.209339 1 
+          87.8125 109.3125 1.209339 1.209339 1 
+          86.4375 109.3125 1.209339 1.209339 1 
+          85.0625 109.3125 1.209339 1.209339 1 
+          83.6875 109.3125 1.209339 1.209339 1 
+          87.8125 110.6875 1.209339 1.209339 1 
+          86.4375 110.6875 1.209339 1.209339 1 
+          85.0625 110.6875 1.209339 1.209339 1 
+          83.6875 110.6875 1.209339 1.209339 1 
+          87.8125 112.0625 1.209339 1.209339 1 
+          86.4375 112.0625 1.209339 1.209339 1 
+          85.0625 112.0625 1.209339 1.209339 1 
+          83.6875 112.0625 1.209339 1.209339 1 
+        1  89.5 105.5625 0.875 0.25 1 USB_DP_DN1
+        2  89.0 105.5625 0.875 0.25 1 USB_DM_DN1
+    ... (97 more lines; use --full)
+
+== STEP 3: Bash  Inspect zones, drawings, design rules, netclasses
+    cd /home/workdir/project && python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    print('zones')
+    for z in b.Zones():
+        bbx = z.GetBoundingBox()
+        print(z.GetNetname(), [b.GetLayerName(l) for l in z.GetLayerSet().Seq()], repr(z.GetZoneName()), 'filled', z.IsFilled(), 'rule', z.GetIsRuleArea(), 'prio', z.GetAssignedPriority(), bbx.GetX()/1e6, bbx.GetY()/1e6, bbx.GetRight()/1e6, bbx.GetBottom()/1e6, 'minw', z.GetMinThickness()/1e6, 'padconn', z.GetPadConnection(), 'thermgap', z.GetThermalReliefGap()/1e6, 'spoke', z.GetThermalReliefSpokeWidth()/1e6, 'ncorners', z.GetNumCorners())
+        if z.GetIsRuleArea():
+            print('  keepout tracks', z.GetDoNotAllowTracks(), 'vias', z.GetDoNotAllowVias(), 'pads', z.GetDoNotAllowPads(), 'fp', z.GetDoNotAllowFootprints(), 'copper', z.GetDoNotAllowZoneFills())
+    for d in b.GetDrawings():
+        bbx = d.GetBoundingBox()
+        print(d.GetClass(), b.GetLayerName(d.GetLayer()), bbx.GetX()/1e6, bbx.GetY()/1e6, bbx.GetRight()/1e6, bbx.GetBottom()/1e6, d.GetShapeStr() if hasattr(d,'GetShapeStr') else '')
+    ds = b.GetDesignSettings()
+    print('min clearance', ds.m_MinClearance/1e6, 'min track', ds.m_TrackMinWidth/1e6, 'via min', ds.m_ViasMinSize/1e6, 'min drill', ds.m_MinThroughDrill/1e6, 'annular', ds.m_ViasMinAnnularWidth/1e6, 'edge clr', ds.m_CopperEdgeClearance/1e6, 'hole clr', ds.m_HoleClearance/1e6, 'hole2hole', ds.m_HoleToHoleMin/1e6)
+    ns = ds.m_NetSettings
+    d = ns.GetDefaultNetclass()
+    print('default nc', d.GetClearance()/1e6, d.GetTrackWidth()/1e6, d.GetViaDiameter()/1e6, d.GetViaDrill()/1e6)
+    for name, nc in ns.GetNetclasses().items():
+        print(name, nc.GetClearance()/1e6, nc.GetTrackWidth()/1e6, nc.GetViaDiameter()/1e6, nc.GetViaDrill()/1e6)
+    for n in b.GetNetsByName():
+        net = b.FindNet(n)
+        print(repr(str(n)), net.GetNetCode(), net.GetNetClassName())
+    EOF
+    grep -n '"rules"' -A 60 reform2-motherboard30.kicad_pro | head -120; ls *.kicad_dru 2>/dev/null
+   -- result
+    Exit code 2
+    zones
+    GND ['F.Cu'] '' filled True rule False prio 0 39.5 40.0 315.5 133.5 minw 0.2 padconn 1 thermgap 0.3 spoke 0.4 ncorners 672
+    GND ['B.Cu'] '' filled True rule False prio 0 39.5 40.0 315.5 133.5 minw 0.2 padconn 1 thermgap 0.3 spoke 0.4 ncorners 48
+    GND ['GND.Cu'] '' filled True rule False prio 0 39.5 40.0 315.5 133.5 minw 0.2 padconn 1 thermgap 0.3 spoke 0.4 ncorners 8
+    GND ['Signal.Cu'] '' filled True rule False prio 0 39.5 40.0 315.5 133.5 minw 0.2 padconn 1 thermgap 0.3 spoke 0.4 ncorners 8
+    GND ['Power.Cu'] '' filled True rule False prio 0 39.5 40.0 315.5 133.5 minw 0.2 padconn 1 thermgap 0.3 spoke 0.4 ncorners 341
+    GND ['GND2.Cu'] '' filled True rule False prio 0 39.5 40.0 315.5 133.5 minw 0.2 padconn 1 thermgap 0.3 spoke 0.4 ncorners 8
+    PCB_SHAPE Edge.Cuts 39.475 40.975 39.525 133.025 Line
+    PCB_SHAPE Edge.Cuts 39.475 132.975 40.025 133.525 Line
+    PCB_SHAPE Edge.Cuts 39.475 39.975 40.525 41.025 Line
+    PCB_SHAPE Edge.Cuts 40.475 39.975 314.525 40.025 Line
+    PCB_SHAPE Edge.Cuts 314.475 39.975 315.525 41.025 Line
+    PCB_SHAPE Edge.Cuts 39.975 133.475 315.025 133.525 Line
+    PCB_SHAPE Edge.Cuts 315.475 40.975 315.525 133.025 Line
+    PCB_SHAPE Edge.Cuts 314.975 132.975 315.525 133.525 Line
+    min clearance 0.0 min track 0.2 via min 0.4 min drill 0.3 annular 0.05 edge clr 0.025 hole clr 0.25 hole2hole 0.25
+    default nc 0.19 0.25 0.8 0.4
+    Traceback (most recent call last):
+      File "<stdin>", line 20, in <module>
+      File "/usr/lib/python3/dist-packages/pcbnew.py", line 22456, in FindNet
+        return _pcbnew.BOARD_FindNet(self, *args)
+               ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+    TypeError: in method 'BOARD_FindNet', argument 2 of type 'int'
+    Additional information:
+    Wrong number or type of arguments for overloaded function 'BOARD_FindNet'.
+      Possible C/C++ prototypes are:
+        BOARD::FindNet(int) const
+        BOARD::FindNet(wxString const &) const
+    
+    152:      "rules": {
+    153-        "allow_blind_buried_vias": false,
+    154-        "allow_microvias": false,
+    155-        "max_error": 0.005,
+    156-        "min_clearance": 0.0,
+    157-        "min_connection": 0.0,
+    158-        "min_copper_edge_clearance": 0.025,
+    159-        "min_groove_width": 0.0,
+    160-        "min_hole_clearance": 0.25,
+    161-        "min_hole_to_hole": 0.25,
+    ... (51 more lines; use --full)
+
+== STEP 4: Bash  Print project net settings and DRC severities
+    cd /home/workdir/project && python3 - <<'EOF'
+    import json
+    p = json.load(open('reform2-motherboard30.kicad_pro'))
+    print(json.dumps(p['net_settings'], indent=1)[:5000])
+    print(json.dumps(p['board']['design_settings'].get('rule_severities'), indent=1))
+    print({k:v for k,v in p['board']['design_settings'].items() if k not in ('rule_severities','teardrop_parameters','teardrop_options','drc_exclusions')})
+    EOF
+   -- result
+    {
+     "classes": [
+      {
+       "bus_width": 12,
+       "clearance": 0.19,
+       "diff_pair_gap": 0.25,
+       "diff_pair_via_gap": 0.25,
+       "diff_pair_width": 0.2,
+       "line_style": 0,
+       "microvia_diameter": 0.3,
+       "microvia_drill": 0.1,
+       "name": "Default",
+       "pcb_color": "rgba(0, 0, 0, 0.000)",
+       "priority": 2147483647,
+       "schematic_color": "rgba(0, 0, 0, 0.000)",
+       "track_width": 0.25,
+       "tuning_profile": "",
+       "via_diameter": 0.8,
+       "via_drill": 0.4,
+       "wire_width": 6
+      }
+     ],
+     "meta": {
+      "version": 5
+     },
+     "net_colors": null,
+     "netclass_assignments": null,
+     "netclass_patterns": []
+    }
+    {
+     "annular_width": "error",
+     "clearance": "error",
+     "connection_width": "warning",
+     "copper_edge_clearance": "warning",
+     "copper_sliver": "warning",
+     "courtyards_overlap": "error",
+     "creepage": "error",
+     "diff_pair_gap_out_of_range": "error",
+     "diff_pair_uncoupled_length_too_long": "error",
+     "drill_out_of_range": "error",
+    ... (55 more lines; use --full)
+
+== STEP 5: Bash  Export per-layer SVG/PNG renders of the starting board
+    cd /home/workdir && mkdir -p work/layers && cd work && kicad-cli pcb export svg --mode-multi --layers F.Cu,B.Cu,GND.Cu,Signal.Cu,Power.Cu,GND2.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/ ../project/reform2-motherboard30.kicad_pcb && for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done; ls -la layers
+   -- result
+    Plotted to 'layers/reform2-motherboard30-F_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-B_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-GND_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-Signal_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-Power_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-GND2_Cu.svg'.
+    Done.
+    total 500
+    drwxr-xr-x 14 kicad kicad   448 Dec 10 20:48 .
+    drwxr-xr-x  3 kicad kicad    96 Dec 10 20:48 ..
+    -rw-r--r--  1 kicad kicad 29792 Dec 10 20:48 reform2-motherboard30-B_Cu.png
+    -rw-r--r--  1 kicad kicad 36368 Dec 10 20:48 reform2-motherboard30-B_Cu.svg
+    -rw-r--r--  1 kicad kicad 35637 Dec 10 20:48 reform2-motherboard30-F_Cu.png
+    -rw-r--r--  1 kicad kicad 75453 Dec 10 20:48 reform2-motherboard30-F_Cu.svg
+    -rw-r--r--  1 kicad kicad 39334 Dec 10 20:48 reform2-motherboard30-GND2_Cu.png
+    -rw-r--r--  1 kicad kicad 35374 Dec 10 20:48 reform2-motherboard30-GND2_Cu.svg
+    -rw-r--r--  1 kicad kicad 38922 Dec 10 20:48 reform2-motherboard30-GND_Cu.png
+    -rw-r--r--  1 kicad kicad 35373 Dec 10 20:48 reform2-motherboard30-GND_Cu.svg
+    -rw-r--r--  1 kicad kicad 43611 Dec 10 20:48 reform2-motherboard30-Power_Cu.png
+    -rw-r--r--  1 kicad kicad 45687 Dec 10 20:48 reform2-motherboard30-Power_Cu.svg
+    -rw-r--r--  1 kicad kicad 39136 Dec 10 20:48 reform2-motherboard30-Signal_Cu.png
+    -rw-r--r--  1 kicad kicad 35376 Dec 10 20:48 reform2-motherboard30-Signal_Cu.svg
+
+== STEP 6: Read  /home/workdir/work/layers/reform2-motherboard30-F_Cu.png
+    {
+      "file_path": "/home/workdir/work/layers/reform2-motherboard30-F_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 7: Read  /home/workdir/work/layers/reform2-motherboard30-Power_Cu.png
+    {
+      "file_path": "/home/workdir/work/layers/reform2-motherboard30-Power_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 8: Bash  Check zone fill state and raw zone definitions
+    cd /home/workdir/project && python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    for z in b.Zones():
+        for l in z.GetLayerSet().Seq():
+            fp = z.GetFilledPolysList(l)
+            print(b.GetLayerName(l), 'outline count', fp.OutlineCount(), 'area mm2', fp.Area()/1e12, 'outline area', z.Outline().Area()/1e12, 'holes in outline', [z.Outline().HoleCount(i) for i in range(z.Outline().OutlineCount())], 'island', z.GetIslandRemovalMode(), 'minIsland', z.GetMinIslandArea()/1e12, 'clear', z.GetLocalClearance(), 'fillmode', z.GetFillMode(), 'hatch', z.GetHatchStyle())
+    EOF
+    grep -n '(zone' -A 40 reform2-motherboard30.kicad_pcb | head -150
+   -- result
+    F.Cu outline count 1 area mm2 43.6476668644745 outline area 25429.37217251968 holes in outline [9] island 0 minIsland 10.0 clear 300000 fillmode 0 hatch 2
+    B.Cu outline count 1 area mm2 25766.88426613976 outline area 25797.079893927443 holes in outline [1] island 0 minIsland 10.0 clear 300000 fillmode 0 hatch 2
+    GND.Cu outline count 1 area mm2 25774.546178423418 outline area 25804.75 holes in outline [0] island 0 minIsland 10.0 clear 300000 fillmode 0 hatch 2
+    Signal.Cu outline count 1 area mm2 25774.546178423418 outline area 25804.75 holes in outline [0] island 0 minIsland 10.0 clear 300000 fillmode 0 hatch 2
+    Power.Cu outline count 1 area mm2 25567.233037919537 outline area 25597.430167185295 holes in outline [5] island 0 minIsland 10.0 clear 300000 fillmode 0 hatch 2
+    GND2.Cu outline count 1 area mm2 25774.546178423418 outline area 25804.75 holes in outline [0] island 0 minIsland 10.0 clear 300000 fillmode 0 hatch 2
+    2172:			(zone_connect 2)
+    2173-			(uuid "1d05e481-6069-4672-bbe6-5d55913f799a")
+    2174-		)
+    2175-		(pad "65" smd rect
+    2176-			(at 0 0 270)
+    2177-			(size 6 6)
+    2178-			(property pad_prop_heatsink)
+    2179-			(layers "B.Cu")
+    2180-			(net "GND")
+    2181-			(pinfunction "VSS")
+    2182-			(pintype "power_in")
+    2183:			(zone_connect 2)
+    2184-			(uuid "7f22b460-badf-448c-86b5-a1102dd35b8c")
+    2185-		)
+    2186-		(pad "65" thru_hole circle
+    2187-			(at 0 1.375 270)
+    2188-			(size 0.6 0.6)
+    2189-			(drill 0.3)
+    2190-			(property pad_prop_heatsink)
+    2191-			(layers "*.Cu")
+    2192-			(remove_unused_layers no)
+    2193-			(net "GND")
+    2194-			(pinfunction "VSS")
+    2195-			(pintype "power_in")
+    2196-			(uuid "6961bed1-a6c4-4698-9196-bff413d13009")
+    2197-		)
+    2198-		(pad "65" thru_hole circle
+    2199-			(at 0 2.75 270)
+    2200-			(size 0.6 0.6)
+    2201-			(drill 0.3)
+    2202-			(property pad_prop_heatsink)
+    2203-			(layers "*.Cu")
+    2204-			(remove_unused_layers no)
+    2205-			(net "GND")
+    ... (116 more lines; use --full)
+
+== STEP 9: Bash  Dump zone fill and outline hole bounding boxes
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    for z in b.Zones():
+        for l in z.GetLayerSet().Seq():
+            fp = z.GetFilledPolysList(l)
+            for i in range(fp.OutlineCount()):
+                o = fp.Outline(i)
+                bb = o.BBox()
+                print(b.GetLayerName(l), i, 'pts', o.PointCount(), 'bbox', bb.GetX()/1e6, bb.GetY()/1e6, bb.GetRight()/1e6, bb.GetBottom()/1e6, 'holes', fp.HoleCount(i))
+                if b.GetLayerName(l)=='F.Cu':
+                    for h in range(fp.HoleCount(i)):
+                        hb = fp.Hole(i,h).BBox()
+                        print('   hole', hb.GetX()/1e6, hb.GetY()/1e6, hb.GetRight()/1e6, hb.GetBottom()/1e6)
+        # outline holes
+        o = z.Outline()
+        for i in range(o.OutlineCount()):
+            for h in range(o.HoleCount(i)):
+                hb = o.Hole(i,h).BBox()
+                print('  outline hole', b.GetLayerName(z.GetLayer()), hb.GetX()/1e6, hb.GetY()/1e6, hb.GetRight()/1e6, hb.GetBottom()/1e6)
+    EOF
+   -- result
+    F.Cu 0 pts 2519 bbox 82.012308 106.262308 89.487691 113.737691 holes 0
+      outline hole F.Cu 222.3 117.1 227.1 120.7
+      outline hole F.Cu 245.4 112.2 249.5 116.3
+      outline hole F.Cu 250.4 105.9 263.6 116.3
+      outline hole F.Cu 121.8 110.378881 125.7 114.278881
+      outline hole F.Cu 109.1 109.8 113.0 113.7
+      outline hole F.Cu 244.45 92.6 273.0 107.3
+      outline hole F.Cu 267.6 85.5 272.9 89.4
+      outline hole F.Cu 268.279352 81.2 272.279352 84.5
+      outline hole F.Cu 256.5 68.721736 261.6 78.05
+    B.Cu 0 pts 1921 bbox 39.5255 40.0255 315.4745 133.4745 holes 0
+      outline hole B.Cu 281.3 49.7 284.7 52.0
+    GND.Cu 0 pts 1870 bbox 39.5255 40.0255 315.4745 133.4745 holes 0
+    Signal.Cu 0 pts 1870 bbox 39.5255 40.0255 315.4745 133.4745 holes 0
+    Power.Cu 0 pts 2484 bbox 39.5255 40.0255 315.4745 133.4745 holes 0
+      outline hole Power.Cu 222.3 117.1 227.1 120.7
+      outline hole Power.Cu 245.4 112.4 248.6 115.7
+      outline hole Power.Cu 121.790094 110.3 125.690094 114.2
+      outline hole Power.Cu 109.1 109.8 113.0 113.7
+      outline hole Power.Cu 256.4 71.7 263.9 104.3
+    GND2.Cu 0 pts 1870 bbox 39.5255 40.0255 315.4745 133.4745 holes 0
+
+== STEP 10: Bash  Dump footprint courtyards, graphics and fields
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    for fp in b.GetFootprints():
+        p = fp.GetPosition()
+        print(fp.GetReference(), pcbnew.ToMM(p.x), pcbnew.ToMM(p.y), 'attrs', fp.GetAttributes(), 'path', fp.GetPath().AsString(), 'sheet', fp.GetSheetname(), fp.GetSheetfile())
+        for l in (pcbnew.F_CrtYd, pcbnew.B_CrtYd):
+            c = fp.GetCourtyard(l)
+            if c.OutlineCount():
+                bb = c.BBox()
+                print('  crtyd', b.GetLayerName(l), (bb.GetX()-p.x)/1e6, (bb.GetY()-p.y)/1e6, (bb.GetRight()-p.x)/1e6, (bb.GetBottom()-p.y)/1e6)
+        for g in fp.GraphicalItems():
+            bb = g.GetBoundingBox()
+            print('   ', g.GetClass(), b.GetLayerName(g.GetLayer()), (bb.GetX()-p.x)/1e6, (bb.GetY()-p.y)/1e6, (bb.GetRight()-p.x)/1e6, (bb.GetBottom()-p.y)/1e6, g.GetText() if hasattr(g,'GetText') else '')
+        for f in fp.GetFields():
+            bb = f.GetBoundingBox()
+            print('    field', f.GetName(), repr(f.GetText()), b.GetLayerName(f.GetLayer()), 'vis', f.IsVisible(), pcbnew.ToMM(f.GetPosition().x-p.x), pcbnew.ToMM(f.GetPosition().y-p.y), f.GetTextAngleDegrees(), pcbnew.ToMM(f.GetTextSize().x))
+    EOF
+   -- result
+    C8 41.0 146.3 attrs 2 path /00000000-0000-0000-0000-00005d06a2fd/941d70ad-4bbe-4fbb-bb84-12663cceabd6 sheet Reform 2 USB reform2-usb.kicad_sch
+      crtyd F.Courtyard -1.525 -0.775 1.525 0.775
+        PCB_SHAPE F.Silkscreen -0.222779 -0.57 0.222779 -0.45 
+        PCB_SHAPE F.Silkscreen -0.222779 0.45 0.222779 0.57 
+        PCB_SHAPE F.Courtyard -1.505 -0.755 1.505 -0.705 
+        PCB_SHAPE F.Courtyard -1.505 -0.755 -1.455 0.755 
+        PCB_SHAPE F.Courtyard 1.455 -0.755 1.505 0.755 
+        PCB_SHAPE F.Courtyard -1.505 0.705 1.505 0.755 
+        PCB_SHAPE F.Fab -0.85 -0.45 0.85 -0.35 
+        PCB_SHAPE F.Fab -0.85 -0.45 -0.75 0.45 
+        PCB_SHAPE F.Fab 0.75 -0.45 0.85 0.45 
+        PCB_SHAPE F.Fab -0.85 0.35 0.85 0.45 
+        PCB_TEXT F.Fab -0.882143 -0.702 0.882143 0.702 ${REFERENCE}
+        field Reference 'C8' F.Silkscreen vis True -2.15 0.0 0.0 0.75
+        field Value '18pF' F.Fab vis True 0.0 1.43 0.0 1.0
+        field Datasheet '' F.Fab vis False 0.0 0.0 0.0 1.27
+        field Description '' F.Fab vis False 0.0 0.0 0.0 1.27
+        field Checked 'y' F.Fab vis False 193.0 7.0 90.0 1.0
+        field Distributor 'Mouser' F.Fab vis False 193.0 7.0 90.0 1.0
+        field LCSC 'C107040' F.Fab vis False 193.0 7.0 90.0 1.0
+        field Manufacturer 'Yageo' F.Fab vis False 193.0 7.0 90.0 1.0
+        field Manufacturer_No 'CC0603JRNPO9BN180' F.Fab vis False 193.0 7.0 90.0 1.0
+    Y1 55.27 147.27 attrs 2 path /00000000-0000-0000-0000-00005d06a2fd/28d366a0-7912-4919-b21e-911157212f26 sheet Reform 2 USB reform2-usb.kicad_sch
+      crtyd F.Courtyard -2.145 -1.745 2.145 1.745
+        PCB_SHAPE F.Silkscreen -2.06 -1.71 -1.94 1.71 
+        PCB_SHAPE F.Silkscreen -2.06 1.59 2.06 1.71 
+        PCB_SHAPE F.Courtyard -2.125 -1.725 -2.075 1.725 
+        PCB_SHAPE F.Courtyard -2.125 1.675 2.125 1.725 
+        PCB_SHAPE F.Courtyard -2.125 -1.725 2.125 -1.675 
+        PCB_SHAPE F.Courtyard 2.075 -1.725 2.125 1.725 
+        PCB_SHAPE F.Fab -1.65 -1.3 -1.35 -1.0 
+        PCB_SHAPE F.Fab -1.65 0.2 -0.55 1.3 
+        PCB_SHAPE F.Fab -1.65 -1.1 -1.55 1.1 
+        PCB_SHAPE F.Fab -1.45 -1.3 1.45 -1.2 
+        PCB_SHAPE F.Fab -1.65 1.0 -1.35 1.3 
+        PCB_SHAPE F.Fab 1.35 -1.3 1.65 -1.0 
+        PCB_SHAPE F.Fab -1.45 1.2 1.45 1.3 
+        PCB_SHAPE F.Fab 1.55 -1.1 1.65 1.1 
+        PCB_SHAPE F.Fab 1.35 1.0 1.65 1.3 
+        PCB_TEXT F.Fab -0.828571 -0.702 0.828572 0.702 ${REFERENCE}
+    ... (80 more lines; use --full)
+
+== STEP 11: Bash  Export schematic netlist and list nets for the placed parts
+    cd /home/workdir/work && kicad-cli sch export netlist --format kicadsexpr -o netlist.net ../project/reform2-motherboard30.kicad_sch 2>&1 | tail -3; python3 - <<'EOF'
+    import re
+    s = open('netlist.net').read()
+    # crude parse of nets
+    nets = re.findall(r'\(net \(code "?(\d+)"?\) \(name "([^"]*)"\)(.*?)\n    \)', s, re.S)
+    print(len(nets))
+    want = {'C8','C10','R61','Y1'}
+    for code, name, body in nets:
+        nodes = re.findall(r'\(node \(ref "([^"]+)"\) \(pin "([^"]+)"\)', body)
+        if any(r in want for r,p in nodes) or any(r=='U15' and p in ('61','62','60','63','64','65') for r,p in nodes):
+            print(name, len(nodes), [n for n in nodes if n[0] in want or n[0]=='U15'][:20])
+    EOF
+   -- result
+    0
+
+== STEP 12: Bash  Re-run netlist export and show output
+    ls -la; kicad-cli sch export netlist --format kicadsexpr -o /home/workdir/work/netlist.net /home/workdir/project/reform2-motherboard30.kicad_sch; echo "exit $?"; ls -la; head -c 600 netlist.net
+   -- result
+    total 1140
+    drwxr-xr-x  4 kicad kicad     128 Dec 10 20:52 .
+    drwxr-xr-x  4 kicad kicad     128 Dec 10 20:48 ..
+    drwxr-xr-x 14 kicad kicad     448 Dec 10 20:48 layers
+    -rw-r--r--  1 kicad kicad 1165827 Dec 10 20:52 netlist.net
+    exit 0
+    total 1140
+    drwxr-xr-x  4 kicad kicad     128 Dec 10 20:52 .
+    drwxr-xr-x  4 kicad kicad     128 Dec 10 20:48 ..
+    drwxr-xr-x 14 kicad kicad     448 Dec 10 20:48 layers
+    -rw-r--r--  1 kicad kicad 1165827 Dec 10 20:52 netlist.net
+    (export
+    	(version "E")
+    	(design
+    		(source "/home/workdir/project/reform2-motherboard30.kicad_sch")
+    		(date "2026-12-10T20:52:34")
+    		(tool "Eeschema 10.0.8")
+    		(sheet
+    			(number "1")
+    			(name "/")
+    			(tstamps "/")
+    			(title_block
+    				(title "MNT Reform 2")
+    				(company "MNT Research GmbH")
+    				(rev "2.5D-2")
+    				(date "2023-02-13")
+    				(source "reform2-motherboard30.kicad_sch")
+    				(comment
+    					(number "1")
+    					(value "https://mntre.com")
+    				)
+    				(comment
+    					(number "2")
+    					(value "Engineer: Lukas F. Hartmann")
+    				)
+    				(comment
+    					(number "3")
+    					(value "License: CERN-OHL-S 2.0")
+
+== STEP 13: Bash  Parse netlist for crystal circuit nets
+    python3 - <<'EOF'
+    import re
+    s = open('/home/workdir/work/netlist.net').read()
+    i = s.index('(nets')
+    body = s[i:]
+    # split on net entries
+    parts = re.split(r'\n\t\t\(net\b', body)
+    want = {'C8','C10','R61','Y1'}
+    for p in parts[1:]:
+        m = re.search(r'\(name "([^"]*)"\)', p)
+        nodes = re.findall(r'\(node\s*\(ref "([^"]+)"\)\s*\(pin "([^"]+)"\)', p)
+        if any(r in want for r,_ in nodes):
+            print(m.group(1), len(nodes), nodes if len(nodes)<12 else [n for n in nodes if n[0] in want or n[0]=='U15'])
+    EOF
+   -- result
+    GND 445 [('C10', '2'), ('C8', '2'), ('U15', '65'), ('Y1', '2'), ('Y1', '4')]
+    Net-(U15-XI) 4 [('C10', '1'), ('R61', '2'), ('U15', '62'), ('Y1', '3')]
+    Net-(U15-XO) 4 [('C8', '1'), ('R61', '1'), ('U15', '61'), ('Y1', '1')]
+
+== MODEL THINKS
+    The TUSB8041's 24 MHz crystal circuit matches across board and schematic, so I'm placing R61 at pins 61/62 and Y1 next to it with the load caps tight around the crystal. Taking a baseline DRC before any edits.
+    
+
+== STEP 14: Bash  Back up board, run baseline DRC and summarize
+    cd /home/workdir && mkdir -p backup && cp -a project/reform2-motherboard30.kicad_pcb project/reform2-motherboard30.kicad_pro backup/ && ls -la project/*.kicad_prl project/fp-lib-table project/sym-lib-table 2>&1 | head; kicad-cli pcb drc --help | head -40; cd work && kicad-cli pcb drc --format json --severity-all -o drc_base.json ../project/reform2-motherboard30.kicad_pcb; python3 - <<'EOF'
+    import json, collections
+    d = json.load(open('drc_base.json'))
+    for k in ('violations','unconnected_items','schematic_parity'):
+        c = collections.Counter((v['type'], v['severity']) for v in d.get(k, []))
+        print(k, dict(c))
+    for v in d.get('unconnected_items', [])[:10]:
+        print(v['description'], [ (i['description'], i['pos']) for i in v['items']])
+    EOF
+    ls -la ../project | head -30
+   -- result
+    ls: cannot access 'project/fp-lib-table': No such file or directory
+    ls: cannot access 'project/sym-lib-table': No such file or directory
+    -rw-r--r-- 1 kicad kicad 2308 Dec 10 20:48 project/reform2-motherboard30.kicad_prl
+    Usage: pcb drc [--help] [--output OUTPUT_FILE] [--define-var KEY=VALUE]... [--format FORMAT] [--all-track-errors] [--schematic-parity] [--units UNITS] [--severity-all] [--severity-error] [--severity-warning] [--severity-exclusions] [--exit-code-violations] [--refill-zones] [--save-board] INPUT_FILE
+    
+    Runs the Design Rules Check (DRC) on the PCB and creates a report
+    
+    Positional arguments:
+      INPUT_FILE              Input file 
+    
+    Optional arguments:
+      -h, --help              Shows help message and exits 
+      -o, --output            Output file [nargs=0..1] [default: ""]
+      -D, --define-var        Overrides or adds project variables, can be used multiple times to declare multiple variables.
+                              Use in the format of '--define-var key=value' or '-D key=value' [nargs=0..1] [default: {}] [may be repeated]
+      --format                Output file format, options: json, report [nargs=0..1] [default: "report"]
+      --all-track-errors      Report all errors for each track 
+      --schematic-parity      Test for parity between PCB and schematic 
+      --units                 Report units; valid options: in, mm, mils [nargs=0..1] [default: "mm"]
+      --severity-all          Report all DRC violations, this is equivalent to including all the other severity arguments 
+      --severity-error        Report all DRC error level violations, this can be combined with the other severity arguments 
+      --severity-warning      Report all DRC warning level violations, this can be combined with the other severity arguments 
+      --severity-exclusions   Report all excluded DRC violations, this can be combined with the other severity arguments 
+      --exit-code-violations  Return a nonzero exit code if DRC violations exist 
+      --refill-zones          Refill zones before running DRC 
+      --save-board            Save the board after DRC, must be used with --refill-zones 
+    Found 5 violations
+    Found 10 unconnected items
+    Saved DRC Report to drc_base.json
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {('unconnected_items', 'error'): 10}
+    schematic_parity {}
+    Missing connection between items [('Pad 1 [Net-(U15-XO)] of R61 on F.Cu', {'x': 49.275, 'y': 146.3}), ('Pad 1 [Net-(U15-XO)] of C8 on F.Cu', {'x': 40.2125, 'y': 146.3})]
+    Missing connection between items [('Pad 1 [Net-(U15-XO)] of Y1 on F.Cu', {'x': 54.17, 'y': 148.12}), ('Pad 1 [Net-(U15-XO)] of R61 on F.Cu', {'x': 49.275, 'y': 146.3})]
+    Missing connection between items [('Pad 1 [Net-(U15-XO)] of Y1 on F.Cu', {'x': 54.17, 'y': 148.12}), ('Pad 61 [Net-(U15-XO)] of U15 on F.Cu', {'x': 90.1875, 'y': 107.75})]
+    Missing connection between items [('Pad 2 [GND] of C8 on F.Cu', {'x': 41.7875, 'y': 146.3}), ('Pad 2 [GND] of C10 on F.Cu', {'x': 46.3375, 'y': 146.3})]
+    Missing connection between items [('Pad 2 [GND] of C10 on F.Cu', {'x': 46.3375, 'y': 146.3}), ('Pad 4 [GND] of Y1 on F.Cu', {'x': 54.17, 'y': 146.42})]
+    Missing connection between items [('Pad 2 [GND] of Y1 on F.Cu', {'x': 56.37, 'y': 148.12}), ('Pad 4 [GND] of Y1 on F.Cu', {'x': 54.17, 'y': 146.42})]
+    Missing connection between items [('Pad 2 [GND] of Y1 on F.Cu', {'x': 56.37, 'y': 148.12}), ('Zone [GND] on F.Cu, priority 0', {'x': 314.53806, 'y': 40.03806})]
+    Missing connection between items [('Pad 1 [Net-(U15-XI)] of C10 on F.Cu', {'x': 44.7625, 'y': 146.3}), ('Pad 2 [Net-(U15-XI)] of R61 on F.Cu', {'x': 50.925, 'y': 146.3})]
+    ... (23 more lines; use --full)
+
+== STEP 15: Bash  Write and run the placement/routing script on a scratch copy
+    mkdir -p /home/workdir/work/scripts /home/workdir/work/try && cat > /home/workdir/work/scripts/place_route.py <<'EOF'
+    #!/usr/bin/env python3
+    """Place C8, C10, R61, Y1 next to U15 (XI/XO pins) and route XI, XO and GND."""
+    import sys
+    import pcbnew
+    from pcbnew import VECTOR2I, FromMM, ToMM
+    
+    src, dst = sys.argv[1], sys.argv[2]
+    b = pcbnew.LoadBoard(src)
+    
+    def P(x, y):
+        return VECTOR2I(FromMM(x), FromMM(y))
+    
+    fps = {fp.GetReference(): fp for fp in b.GetFootprints()}
+    assert fps['U15'].IsLocked()
+    u15_before = (fps['U15'].GetPosition().x, fps['U15'].GetPosition().y, fps['U15'].GetOrientationDegrees())
+    
+    # ---------------------------------------------------------------- placement
+    PLACE = {
+        #  ref : (x, y, rotation)
+        'R61': (91.90, 107.500, 90),   # XI pad on top, XO pad at bottom, right at pins 62/61
+        'Y1':  (94.40, 106.125, 90),   # XI pad top-left, XO pad bottom-right
+        'C10': (94.40, 103.200, 0),    # above crystal: XI pad over Y1.3, GND pad over Y1.2
+        'C8':  (96.90, 106.125, 90),   # right of crystal: XO pad beside Y1.1, GND pad beside Y1.2
+    }
+    for ref, (x, y, rot) in PLACE.items():
+        fp = fps[ref]
+        fp.SetPosition(P(x, y))
+        fp.SetOrientationDegrees(rot)
+    
+    def pad(ref, num):
+        for p in fps[ref].Pads():
+            if p.GetNumber() == num and p.GetAttribute() == pcbnew.PAD_ATTRIB_SMD and ToMM(p.GetSize(pcbnew.F_Cu).x) < 3:
+                return p
+        raise KeyError((ref, num))
+    
+    def xy(ref, num):
+        p = pad(ref, num).GetPosition()
+        return (ToMM(p.x), ToMM(p.y))
+    
+    for ref in ('U15', 'R61', 'Y1', 'C10', 'C8'):
+        for p in fps[ref].Pads():
+            if p.GetNetname() and ref != 'U15' or p.GetNumber() in ('61', '62'):
+                print(ref, p.GetNumber(), p.GetNetname(), xy(ref, p.GetNumber()))
+    
+    # ---------------------------------------------------------------- reference texts
+    def set_ref(ref, x, y, angle=0):
+        t = fps[ref].Reference()
+        t.SetPosition(P(x, y))
+        t.SetTextAngleDegrees(angle)
+        t.SetHorizJustify(pcbnew.GR_TEXT_H_ALIGN_CENTER)
+        t.SetVertJustify(pcbnew.GR_TEXT_V_ALIGN_CENTER)
+    
+    REFS = {
+        'R61': (91.75, 105.20, 0),
+        'Y1':  (94.40, 109.20, 0),
+        'C10': (94.40, 102.00, 0),
+        'C8':  (98.55, 106.125, 0),
+    }
+    for ref, (x, y, a) in REFS.items():
+        set_ref(ref, x, y, a)
+    
+    # ---------------------------------------------------------------- routing
+    W = FromMM(0.25)
+    nets = b.GetNetsByName()
+    def net(name):
+        return nets[name]
+    
+    def route(netname, pts, layer=pcbnew.F_Cu, width=W):
+        n = net(netname)
+        for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
+            t = pcbnew.PCB_TRACK(b)
+            t.SetStart(P(x1, y1)); t.SetEnd(P(x2, y2))
+            t.SetWidth(width); t.SetLayer(layer); t.SetNet(n)
+            b.Add(t)
+    
+    def via(netname, x, y, dia=0.8, drill=0.4):
+        v = pcbnew.PCB_VIA(b)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+        v.SetPosition(P(x, y))
+        v.SetWidth(pcbnew.F_Cu, FromMM(dia))
+        v.SetDrill(FromMM(drill))
+        v.SetNet(net(netname))
+        b.Add(v)
+    
+    XI, XO, GND = 'Net-(U15-XI)', 'Net-(U15-XO)', 'GND'
+    
+    u_xi, u_xo = xy('U15', '62'), xy('U15', '61')
+    r_xi, r_xo = xy('R61', '2'), xy('R61', '1')
+    y_xo, y_g2, y_xi, y_g4 = xy('Y1', '1'), xy('Y1', '2'), xy('Y1', '3'), xy('Y1', '4')
+    c10_xi, c10_g = xy('C10', '1'), xy('C10', '2')
+    c8_xo, c8_g = xy('C8', '1'), xy('C8', '2')
+    
+    def fan(p_from, p_to, x_break):
+        """horizontal from p_from to x_break, 45 deg to p_to's y, horizontal into p_to"""
+        dy = p_to[1] - p_from[1]
+        return [p_from, (x_break, p_from[1]), (x_break + abs(dy), p_to[1]), p_to]
+    
+    # U15 pins -> R61 (symmetric fan-out)
+    route(XI, fan(u_xi, r_xi, 90.90))
+    route(XO, fan(u_xo, r_xo, 90.90))
+    
+    # XI: R61 -> crystal pad 3 (single 45 deg run), then straight up to C10
+    assert abs((y_xi[0] - r_xi[0]) - (r_xi[1] - y_xi[1])) < 1e-6, (r_xi, y_xi)
+    route(XI, [r_xi, y_xi])
+    d = c10_xi[0] - y_xi[0]
+    route(XI, [y_xi, (y_xi[0], c10_xi[1] + abs(d)), c10_xi])
+    
+    # XO: R61 -> along the bottom of the crystal -> up into pad 1 -> C8
+    ch = 0.375
+    route(XO, [r_xo, (y_xo[0] - ch, r_xo[1]), (y_xo[0], r_xo[1] - ch), y_xo])
+    dy = y_xo[1] - c8_xo[1]
+    xb = 96.275
+    route(XO, [y_xo, (xb, y_xo[1]), (xb + abs(dy), c8_xo[1]), c8_xo])
+    
+    # GND: tie the two crystal case pads together under the crystal (45 deg through the centre)
+    k = 0.25
+    route(GND, [y_g4, (y_g4[0], y_g4[1] - k), (y_g2[0], y_g2[1] + k), y_g2])
+    assert abs((y_g2[0] - y_g4[0]) - ((y_g4[1] - k) - (y_g2[1] + k))) < 1e-6
+    
+    # GND: star to one via at the top-right corner of the crystal
+    V = (y_g2[0] + 1.30, y_g2[1] - 1.30)
+    via(GND, *V)
+    route(GND, [y_g2, V])
+    dyv = V[1] - c10_g[1]
+    route(GND, [c10_g, (V[0] - dyv, c10_g[1]), V])
+    dxv = c8_g[0] - V[0]
+    route(GND, [c8_g, (c8_g[0], V[1] + dxv), V])
+    print('GND via at', V)
+    
+    # ---------------------------------------------------------------- zones
+    filler = pcbnew.ZONE_FILLER(b)
+    filler.Fill(b.Zones())
+    
+    u15_after = (fps['U15'].GetPosition().x, fps['U15'].GetPosition().y, fps['U15'].GetOrientationDegrees())
+    assert u15_before == u15_after and fps['U15'].IsLocked()
+    pcbnew.SaveBoard(dst, b)
+    print('saved', dst)
+    EOF
+    cd /home/workdir/work/try && cp ../../backup/reform2-motherboard30.kicad_pcb ../../backup/reform2-motherboard30.kicad_pro . && python3 ../scripts/place_route.py reform2-motherboard30.kicad_pcb reform2-motherboard30.kicad_pcb
+   -- result
+    U15 61 Net-(U15-XO) (90.1875, 107.75)
+    U15 62 Net-(U15-XI) (90.1875, 107.25)
+    R61 1 Net-(U15-XO) (91.9, 108.325)
+    R61 2 Net-(U15-XI) (91.9, 106.675)
+    Y1 1 Net-(U15-XO) (95.25, 107.225)
+    Y1 2 GND (95.25, 105.025)
+    Y1 3 Net-(U15-XI) (93.55, 105.025)
+    Y1 4 GND (93.55, 107.225)
+    C10 1 Net-(U15-XI) (93.6125, 103.2)
+    C10 2 GND (95.1875, 103.2)
+    C8 1 Net-(U15-XO) (96.9, 106.9125)
+    C8 2 GND (96.9, 105.3375)
+    GND via at (96.55, 103.72500000000001)
+    saved reform2-motherboard30.kicad_pcb
+
+== MODEL SAYS
+    Parts are placed and routed on a scratch copy; pad positions came out where I intended. Running DRC and rendering to check it.
+
+== STEP 16: Bash  Run DRC on scratch board and render a close-up of the crystal area
+    kicad-cli pcb drc --format json --severity-all -o drc.json reform2-motherboard30.kicad_pcb && python3 - <<'EOF'
+    import json, collections
+    d = json.load(open('drc.json'))
+    for k in ('violations','unconnected_items','schematic_parity'):
+        c = collections.Counter((v['type'], v['severity']) for v in d.get(k, []))
+        print(k, dict(c))
+    for v in d.get('violations', []):
+        if v['type'] != 'lib_footprint_mismatch':
+            print(v['type'], v['severity'], v['description'], [(i['description'], i['pos']) for i in v['items']])
+    for v in d.get('unconnected_items', []):
+        print(v['description'], [(i['description'], i['pos']) for i in v['items']])
+    EOF
+    mkdir -p layers && kicad-cli pcb export svg --mode-single --layers F.Cu,F.Silkscreen,F.Courtyard,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/front.svg reform2-motherboard30.kicad_pcb >/dev/null && rsvg-convert -h 9000 -b white layers/front.svg -o layers/front_big.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/front_big.png'); print(im.size)
+    W,H = im.size
+    # board spans x 39.475..315.525, y 39.975..133.525
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    im.crop(box(88,101,101,111)).save('layers/area.png')
+    "
+   -- result
+    Found 5 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc.json
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+    schematic_parity {}
+    (26568, 9000)
+
+== STEP 17: Read  /home/workdir/work/try/layers/area.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area.png"
+    }
+   -- result
+    [image]
+
+== STEP 18: Bash  Render F.Cu only, zoomed on the crystal area
+    kicad-cli pcb export svg --mode-single --layers F.Cu,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/fcu.svg reform2-motherboard30.kicad_pcb >/dev/null && rsvg-convert -h 14000 -b white layers/fcu.svg -o layers/fcu_big.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/fcu_big.png'); print(im.size)
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    im.crop(box(89.5,102,98.5,109.5)).save('layers/area_fcu.png')
+    "
+   -- result
+    Exit code 1
+    The resulting image would be larger than 32767 pixels on either dimension.
+    Librsvg currently cannot render to images bigger than that.
+    Please specify a smaller size.
+
+== STEP 19: Bash  Render F.Cu at a supported size and crop the crystal area
+    rsvg-convert -h 11000 -b white layers/fcu.svg -o layers/fcu_big.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/fcu_big.png'); print(im.size)
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    im.crop(box(89.5,102,98.5,109.5)).save('layers/area_fcu.png')
+    "
+   -- result
+    (32472, 11000)
+
+== STEP 20: Read  /home/workdir/work/try/layers/area_fcu.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area_fcu.png"
+    }
+   -- result
+    [image]
+
+== STEP 21: Bash  Crop a tighter zoom under the crystal
+    python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/fcu_big.png')
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    c = im.crop(box(92.5,104,98,108.8)); c = c.resize((c.width*2, c.height*2), Image.LANCZOS); c.save('layers/area_fcu2.png'); print(c.size)
+    "
+   -- result
+    (1294, 1128)
+
+== STEP 22: Read  /home/workdir/work/try/layers/area_fcu2.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area_fcu2.png"
+    }
+   -- result
+    [image]
+
+== MODEL THINKS
+    DRC passes on the first run, but the close-up shows the ground pour squeezing a thin strip between the pad rows and crossing my diagonal ground link. I'm trying a ground link routed along that gap so the copper there is one deliberate track.
+    
+
+== STEP 23: Bash  Switch ground link to run along the pad-row gap, rebuild, DRC and render
+    cd /home/workdir/work && python3 - <<'EOF'
+    import re
+    s = open('scripts/place_route.py').read()
+    old_start = s.index("# GND: tie the two crystal case pads together")
+    old_end = s.index("# ---------------------------------------------------------------- zones")
+    new = '''# GND: tie the two crystal case pads together through the gap between the pad rows
+    # (the track sits exactly where the pour's thermal spokes/neck would be), and carry
+    # it out of the gap to C8's GND pad.
+    yc = (y_g2[1] + y_g4[1]) / 2
+    dyc = yc - c8_g[1]
+    route(GND, [y_g4, (y_g4[0], yc), (y_g2[0], yc), (c8_g[0] - dyc, yc), c8_g])
+    route(GND, [y_g2, (y_g2[0], yc)])
+    
+    # GND: both load caps share one via to the ground planes at the top-right corner
+    V = (y_g2[0] + 1.30, y_g2[1] - 1.30)
+    via(GND, *V)
+    dyv = V[1] - c10_g[1]
+    route(GND, [c10_g, (V[0] - dyv, c10_g[1]), V])
+    dxv = c8_g[0] - V[0]
+    route(GND, [c8_g, (c8_g[0], V[1] + dxv), V])
+    print('GND via at', V)
+    
+    '''
+    s = s[:old_start] + new + s[old_end:]
+    open('scripts/place_route.py', 'w').write(s)
+    EOF
+    cat > scripts/check.sh <<'EOF'
+    #!/bin/bash
+    # usage: check.sh <dir containing board>  [x1 y1 x2 y2]
+    set -e
+    cd "$1"
+    B=reform2-motherboard30.kicad_pcb
+    kicad-cli pcb drc --format json --severity-all -o drc.json $B >/dev/null
+    python3 - <<'PY'
+    import json, collections
+    d = json.load(open('drc.json'))
+    for k in ('violations','unconnected_items'):
+        c = collections.Counter((v['type'], v['severity']) for v in d.get(k, []))
+        print(k, dict(c))
+    for v in d.get('violations', []):
+        if v['type'] != 'lib_footprint_mismatch':
+            print(' ', v['type'], v['severity'], v['description'], [(i['description'], i['pos']) for i in v['items']])
+    for v in d.get('unconnected_items', []):
+        print(' ', v['description'], [(i['description'], i['pos']) for i in v['items']])
+    PY
+    mkdir -p layers
+    kicad-cli pcb export svg --mode-single --layers F.Cu,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/fcu.svg $B >/dev/null
+    rsvg-convert -h 11000 -b white layers/fcu.svg -o layers/fcu_big.png
+    python3 - "${@:2}" <<'PY'
+    import sys
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    x1,y1,x2,y2 = [float(a) for a in sys.argv[1:5]] if len(sys.argv) >= 5 else (89.5,102,98.5,109.5)
+    im = Image.open('layers/fcu_big.png')
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    c = im.crop((int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy)))
+    c.save('layers/area_fcu.png'); print(c.size)
+    PY
+    EOF
+    chmod +x scripts/check.sh && cd try && cp ../../backup/reform2-motherboard30.kicad_pcb . && python3 ../scripts/place_route.py reform2-motherboard30.kicad_pcb reform2-motherboard30.kicad_pcb | tail -2 && ../scripts/check.sh .
+   -- result
+    GND via at (96.55, 103.72500000000001)
+    saved reform2-motherboard30.kicad_pcb
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+    (1059, 882)
+
+== STEP 24: Read  /home/workdir/work/try/layers/area_fcu.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area_fcu.png"
+    }
+   -- result
+    [image]
+
+== STEP 25: Bash  Give each cap its own ground via, rebuild, DRC, render copper plus silkscreen
+    cd /home/workdir/work && python3 - <<'EOF'
+    s = open('scripts/place_route.py').read()
+    a = s.index("# GND: both load caps share one via")
+    b = s.index("# ---------------------------------------------------------------- zones")
+    new = '''# GND: each load cap gets its own via to the ground planes, in line with its GND pad
+    V10 = (c10_g[0] + 1.2125, c10_g[1])
+    via(GND, *V10)
+    route(GND, [c10_g, V10])
+    V8 = (c8_g[0], c8_g[1] - 1.0375)
+    via(GND, *V8)
+    route(GND, [c8_g, V8])
+    print('GND vias at', V10, V8)
+    
+    '''
+    s = s[:a] + new + s[b:]
+    open('scripts/place_route.py', 'w').write(s)
+    EOF
+    cd try && cp ../../backup/reform2-motherboard30.kicad_pcb . && python3 ../scripts/place_route.py reform2-motherboard30.kicad_pcb reform2-motherboard30.kicad_pcb | tail -2 && ../scripts/check.sh . && kicad-cli pcb export svg --mode-single --layers F.Cu,F.Silkscreen,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/front.svg reform2-motherboard30.kicad_pcb >/dev/null && rsvg-convert -h 9000 -b white layers/front.svg -o layers/front_big.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/front_big.png')
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    im.crop(box(88,101,101,111.5)).save('layers/area.png')
+    "
+   -- result
+    GND vias at (96.4, 103.2) (96.9, 104.30000000000001)
+    saved reform2-motherboard30.kicad_pcb
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+    (1059, 882)
+
+== STEP 26: Read  /home/workdir/work/try/layers/area.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area.png"
+    }
+   -- result
+    [image]
+
+== STEP 27: Bash  Measure silkscreen text extents and inspect board setup block
+    python3 - <<'EOF'
+    import pcbnew
+    b = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    mm = pcbnew.ToMM
+    def bbs(bb): return tuple(round(mm(v),3) for v in (bb.GetX(), bb.GetY(), bb.GetRight(), bb.GetBottom()))
+    for fp in b.GetFootprints():
+        r = fp.Reference()
+        print(fp.GetReference(), 'ref text bbox', bbs(r.GetBoundingBox()), 'pos', mm(r.GetPosition().x), mm(r.GetPosition().y), 'angle', r.GetTextAngleDegrees(), 'thick', mm(r.GetTextThickness()), 'size', mm(r.GetTextSize().x), mm(r.GetTextSize().y))
+        for g in fp.GraphicalItems():
+            if g.GetLayer() == pcbnew.F_SilkS:
+                print('    silk', g.GetClass(), bbs(g.GetBoundingBox()))
+        v = fp.Value()
+        print('    value', bbs(v.GetBoundingBox()), b.GetLayerName(v.GetLayer()), v.GetTextAngleDegrees())
+    print(open('reform2-motherboard30.kicad_pcb').read().count('(segment'), 'segments', len([t for t in b.GetTracks() if t.Type()==pcbnew.PCB_VIA_T]), 'vias')
+    import re
+    s = open('reform2-motherboard30.kicad_pcb').read()
+    i = s.index('(setup'); print(s[i:i+1800])
+    EOF
+   -- result
+    C8 ref text bbox (97.668, 105.423, 99.432, 106.827) pos 98.55 106.125 angle 0.0 thick 0.15 size 0.75 0.75
+        silk PCB_SHAPE (96.33, 105.902, 96.45, 106.348)
+        silk PCB_SHAPE (97.35, 105.902, 97.47, 106.348)
+        value (97.482, 104.167, 99.178, 108.083) F.Fab 90.0
+    Y1 ref text bbox (93.571, 108.498, 95.229, 109.902) pos 94.4 109.2 angle 0.0 thick 0.15 size 0.75 0.75
+        silk PCB_SHAPE (92.69, 108.065, 96.11, 108.185)
+        silk PCB_SHAPE (95.99, 104.065, 96.11, 108.185)
+        value (96.002, 103.548, 97.698, 108.702) F.Fab 90.0
+    C10 ref text bbox (93.161, 101.298, 95.639, 102.702) pos 94.4 102.0 angle 0.0 thick 0.15 size 0.75 0.75
+        silk PCB_SHAPE (94.177, 102.63, 94.623, 102.75)
+        silk PCB_SHAPE (94.177, 103.65, 94.623, 103.77)
+        value (92.442, 103.782, 96.358, 105.478) F.Fab 180.0
+    U15 ref text bbox (90.878, 108.743, 92.282, 111.257) pos 91.58 110.0 angle 90.0 thick 0.15 size 0.75 0.75
+        silk PCB_SHAPE (81.08, 105.33, 81.675, 105.45)
+        silk PCB_SHAPE (81.08, 105.33, 81.2, 105.925)
+        silk PCB_SHAPE (81.08, 114.075, 81.2, 114.67)
+        silk PCB_SHAPE (81.08, 114.55, 81.675, 114.67)
+        silk PCB_SHAPE (89.825, 105.33, 90.18, 105.45)
+        silk PCB_SHAPE (90.3, 105.63, 90.42, 105.925)
+        silk PCB_SHAPE (90.3, 114.075, 90.42, 114.67)
+        silk PCB_SHAPE (89.825, 114.55, 90.42, 114.67)
+        silk PCB_SHAPE (90.3, 105.09, 90.75, 105.69)
+        value (79.072, 106.089, 80.768, 113.911) F.Fab 270.0
+    R61 ref text bbox (90.511, 104.498, 92.989, 105.902) pos 91.75 105.2 angle 0.0 thick 0.15 size 0.75 0.75
+        silk PCB_SHAPE (91.317, 107.203, 91.438, 107.797)
+        silk PCB_SHAPE (92.362, 107.203, 92.483, 107.797)
+        value (92.482, 106.327, 94.178, 108.673) F.Fab 90.0
+    22 segments 2 vias
+    (setup
+    		(stackup
+    			(layer "F.SilkS"
+    				(type "Top Silk Screen")
+    				(color "White")
+    			)
+    			(layer "F.Paste"
+    				(type "Top Solder Paste")
+    			)
+    			(layer "F.Mask"
+    				(type "Top Solder Mask")
+    				(color "Black")
+    ... (90 more lines; use --full)
+
+== STEP 28: Bash  Compare footprint bounding boxes and hidden field positions before and after
+    python3 - <<'EOF'
+    import pcbnew
+    mm = pcbnew.ToMM
+    def bbs(bb): return tuple(round(mm(v),3) for v in (bb.GetX(), bb.GetY(), bb.GetRight(), bb.GetBottom()))
+    for path in ('/home/workdir/backup/reform2-motherboard30.kicad_pcb', 'reform2-motherboard30.kicad_pcb'):
+        b = pcbnew.LoadBoard(path)
+        print(path)
+        for fp in b.GetFootprints():
+            print(' ', fp.GetReference(), 'bbox', bbs(fp.GetBoundingBox()), 'no-text', bbs(fp.GetBoundingBox(False)))
+            for f in fp.GetFields():
+                if not f.IsVisible() and f.GetText():
+                    print('      hidden', f.GetName(), mm(f.GetPosition().x), mm(f.GetPosition().y))
+        print('  board bbox', bbs(b.GetBoundingBox()), 'edges', bbs(b.GetBoardEdgesBoundingBox()))
+    EOF
+   -- result
+    21:07:46: Debug: Adding duplicate image handler for 'PNG file'
+    21:07:46: Debug: Adding duplicate image handler for 'JPEG file'
+    21:07:46: Debug: Adding duplicate image handler for 'TIFF file'
+    21:07:46: Debug: Adding duplicate image handler for 'GIF file'
+    21:07:46: Debug: Adding duplicate image handler for 'PNM file'
+    21:07:46: Debug: Adding duplicate image handler for 'PCX file'
+    21:07:46: Debug: Adding duplicate image handler for 'IFF file'
+    21:07:46: Debug: Adding duplicate image handler for 'Windows icon file'
+    21:07:46: Debug: Adding duplicate image handler for 'Windows cursor file'
+    21:07:46: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    21:07:46: Debug: Adding duplicate image handler for 'TGA file'
+    21:07:46: Debug: Adding duplicate image handler for 'XPM file'
+    /home/workdir/backup/reform2-motherboard30.kicad_pcb
+      C8 bbox (37.968, 145.545, 42.958, 148.578) no-text (39.495, 145.545, 42.505, 147.055)
+          hidden Checked 234.0 153.3
+          hidden Distributor 234.0 153.3
+          hidden LCSC 234.0 153.3
+          hidden Manufacturer 234.0 153.3
+          hidden Manufacturer_No 234.0 153.3
+      Y1 bbox (52.693, 144.428, 57.847, 150.568) no-text (53.145, 145.545, 57.395, 148.995)
+          hidden Datasheet 55.27 147.27
+          hidden Checked 245.97 156.97
+          hidden Distributor 245.97 156.97
+          hidden LCSC 245.97 156.97
+          hidden Manufacturer 245.97 156.97
+          hidden Manufacturer_No 245.97 156.97
+      C10 bbox (43.592, 145.248, 49.264, 148.578) no-text (44.045, 145.545, 47.055, 147.055)
+          hidden Checked 45.55 146.3
+          hidden Distributor 45.55 146.3
+          hidden LCSC 45.55 146.3
+          hidden Manufacturer 45.55 146.3
+          hidden Manufacturer_No 45.55 146.3
+      U15 bbox (79.072, 104.845, 92.282, 115.155) no-text (80.595, 104.845, 90.905, 115.155)
+          hidden Datasheet 85.75 110.0
+          hidden Manufacturer 85.75 110.0
+          hidden Manufacturer_No 85.75 110.0
+      R61 bbox (48.595, 145.545, 51.605, 148.578) no-text (48.595, 145.545, 51.605, 147.055)
+          hidden Checked 231.1 337.5
+          hidden Distributor 231.1 337.5
+          hidden Manufacturer 231.1 337.5
+    ... (32 more lines; use --full)
+
+== MODEL THINKS
+    The layout passes DRC with the cleaner ground link and one ground via per load cap. I'm now straightening the cap tracks, moving the R61 label off U15's pin-1 marker, and parking the hidden fields.
+    
+
+== STEP 29: Bash  Apply alignment and label tweaks, rebuild, DRC, render
+    cd /home/workdir/work && python3 - <<'EOF'
+    s = open('scripts/place_route.py').read()
+    
+    # placement tweaks: align cap signal pads with the crystal pads they connect to
+    s = s.replace("'C10': (94.40, 103.200, 0),    # above crystal: XI pad over Y1.3, GND pad over Y1.2",
+                  "'C10': (94.3375, 103.200, 0),  # above crystal: XI pad exactly over Y1.3, GND pad over Y1.2")
+    s = s.replace("'C8':  (96.90, 106.125, 90),   # right of crystal: XO pad beside Y1.1, GND pad beside Y1.2",
+                  "'C8':  (96.90, 106.4375, 90),  # right of crystal: XO pad exactly beside Y1.1, GND pad beside Y1.2")
+    assert "94.3375" in s and "106.4375" in s
+    
+    # reference labels
+    a = s.index("REFS = {"); b = s.index("for ref, (x, y, a) in REFS.items():")
+    s = s[:a] + '''REFS = {
+        'R61': (91.55, 104.60, 0),
+        'Y1':  (94.40, 109.20, 0),
+        'C10': (94.34, 102.00, 0),
+        'C8':  (98.55, 106.4375, 0),
+    }
+    ''' + s[b:]
+    
+    # hidden fields: keep them on the part instead of far off the board
+    a = s.index("# ---------------------------------------------------------------- routing")
+    s = s[:a] + '''for ref in PLACE:
+        fp = fps[ref]
+        for f in fp.GetFields():
+            if not f.IsVisible():
+                f.SetPosition(fp.GetPosition())
+    
+    ''' + s[a:]
+    
+    # XI / XO cap links become straight runs
+    a = s.index("d = c10_xi[0] - y_xi[0]"); b = s.index("# XO: R61 -> along the bottom")
+    s = s[:a] + '''assert abs(c10_xi[0] - y_xi[0]) < 1e-6
+    route(XI, [y_xi, c10_xi])
+    
+    ''' + s[b:]
+    a = s.index("dy = y_xo[1] - c8_xo[1]"); b = s.index("# GND: tie the two crystal case pads")
+    s = s[:a] + '''assert abs(c8_xo[1] - y_xo[1]) < 1e-6
+    route(XO, [y_xo, c8_xo])
+    
+    ''' + s[b:]
+    
+    # GND link out of the gap enters C8's GND pad from its left side
+    old = "route(GND, [y_g4, (y_g4[0], yc), (y_g2[0], yc), (c8_g[0] - dyc, yc), c8_g])"
+    assert old in s
+    s = s.replace(old, "xj = 96.10\nroute(GND, [y_g4, (y_g4[0], yc), (y_g2[0], yc), (xj, yc), (xj + dyc, c8_g[1]), c8_g])")
+    
+    # vias: 0.3 mm from the pad edge, in line with the pad
+    a = s.index("V10 = ("); b = s.index("print('GND vias at'")
+    s = s[:a] + '''V10 = (round(c10_g[0] + 0.4375 + 0.30 + 0.40, 2), c10_g[1])
+    via(GND, *V10)
+    route(GND, [c10_g, V10])
+    V8 = (c8_g[0], round(c8_g[1] - 0.4375 - 0.30 - 0.40, 2))
+    via(GND, *V8)
+    route(GND, [c8_g, V8])
+    ''' + s[b:]
+    open('scripts/place_route.py', 'w').write(s)
+    EOF
+    cd try && cp ../../backup/reform2-motherboard30.kicad_pcb . && python3 ../scripts/place_route.py reform2-motherboard30.kicad_pcb reform2-motherboard30.kicad_pcb 2>&1 | grep -v Debug | tail -14 && ../scripts/check.sh . && kicad-cli pcb export svg --mode-single --layers F.Cu,F.Silkscreen,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/front.svg reform2-motherboard30.kicad_pcb >/dev/null && rsvg-convert -h 9000 -b white layers/front.svg -o layers/front_big.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/front_big.png')
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    im.crop(box(88,101,101,111.5)).save('layers/area.png')
+    "
+   -- result
+    U15 61 Net-(U15-XO) (90.1875, 107.75)
+    U15 62 Net-(U15-XI) (90.1875, 107.25)
+    R61 1 Net-(U15-XO) (91.9, 108.325)
+    R61 2 Net-(U15-XI) (91.9, 106.675)
+    Y1 1 Net-(U15-XO) (95.25, 107.225)
+    Y1 2 GND (95.25, 105.025)
+    Y1 3 Net-(U15-XI) (93.55, 105.025)
+    Y1 4 GND (93.55, 107.225)
+    C10 1 Net-(U15-XI) (93.55, 103.2)
+    C10 2 GND (95.125, 103.2)
+    C8 1 Net-(U15-XO) (96.9, 107.225)
+    C8 2 GND (96.9, 105.65)
+    GND vias at (96.26, 103.2) (96.9, 104.51)
+    saved reform2-motherboard30.kicad_pcb
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+    (1059, 882)
+
+== STEP 30: Read  /home/workdir/work/try/layers/area.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area.png"
+    }
+   -- result
+    [image]
+
+== STEP 31: Read  /home/workdir/work/try/layers/area_fcu.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area_fcu.png"
+    }
+   -- result
+    [image]
+
+== STEP 32: Bash  Round via positions, rebuild, and confirm DRC result is stable after a KiCad refill
+    cd /home/workdir/work && python3 - <<'EOF'
+    s = open('scripts/place_route.py').read()
+    s = s.replace("V10 = (round(c10_g[0] + 0.4375 + 0.30 + 0.40, 2), c10_g[1])", "V10 = (96.25, c10_g[1])           # ~0.3 mm beyond the pad edge")
+    s = s.replace("V8 = (c8_g[0], round(c8_g[1] - 0.4375 - 0.30 - 0.40, 2))", "V8 = (c8_g[0], 104.50)            # ~0.3 mm beyond the pad edge")
+    assert "96.25" in s and "104.50" in s
+    open('scripts/place_route.py', 'w').write(s)
+    EOF
+    cd try && cp ../../backup/reform2-motherboard30.kicad_pcb . && python3 ../scripts/place_route.py reform2-motherboard30.kicad_pcb reform2-motherboard30.kicad_pcb 2>&1 | grep -E "vias|saved" && cp reform2-motherboard30.kicad_pcb before_refill.kicad_pcb && kicad-cli pcb drc --format json --severity-all --all-track-errors --refill-zones --save-board -o drc_refill.json reform2-motherboard30.kicad_pcb && python3 - <<'EOF'
+    import json, collections, pcbnew
+    d = json.load(open('drc_refill.json'))
+    for k in ('violations','unconnected_items'):
+        print(k, dict(collections.Counter((v['type'], v['severity']) for v in d.get(k, []))))
+    for v in d['violations'][:5]:
+        print(' ', v['type'], v['description'][:150], [i['description'] for i in v['items']])
+    a = pcbnew.LoadBoard('before_refill.kicad_pcb'); b = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    for za, zb in zip(a.Zones(), b.Zones()):
+        l = za.GetLayer()
+        print(a.GetLayerName(l), 'fill area before/after refill', round(za.GetFilledPolysList(l).Area()/1e12, 4), round(zb.GetFilledPolysList(l).Area()/1e12, 4))
+    EOF
+    diff <(python3 -c "import json;print(json.dumps(json.load(open('/home/workdir/backup/reform2-motherboard30.kicad_pro')),indent=1,sort_keys=True))") <(python3 -c "import json;print(json.dumps(json.load(open('reform2-motherboard30.kicad_pro')),indent=1,sort_keys=True))") && echo "pro file unchanged in scratch dir"
+   -- result
+    Exit code 1
+    GND vias at (96.25, 103.2) (96.9, 104.5)
+    saved reform2-motherboard30.kicad_pcb
+    Found 5 violations
+    Found 0 unconnected items
+    Saved DRC Report to drc_refill.json
+    Saved board
+    21:10:03: Debug: Adding duplicate image handler for 'PNG file'
+    21:10:03: Debug: Adding duplicate image handler for 'JPEG file'
+    21:10:03: Debug: Adding duplicate image handler for 'TIFF file'
+    21:10:03: Debug: Adding duplicate image handler for 'GIF file'
+    21:10:03: Debug: Adding duplicate image handler for 'PNM file'
+    21:10:03: Debug: Adding duplicate image handler for 'PCX file'
+    21:10:03: Debug: Adding duplicate image handler for 'IFF file'
+    21:10:03: Debug: Adding duplicate image handler for 'Windows icon file'
+    21:10:03: Debug: Adding duplicate image handler for 'Windows cursor file'
+    21:10:03: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    21:10:03: Debug: Adding duplicate image handler for 'TGA file'
+    21:10:03: Debug: Adding duplicate image handler for 'XPM file'
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+      lib_footprint_mismatch Footprint 'C_0603_1608Metric' does not match copy in library 'Capacitor_SMD' ['Footprint C8']
+      lib_footprint_mismatch Footprint 'Crystal_SMD_Abracon_ABM8G-4Pin_3.2x2.5mm' does not match copy in library 'Crystal' ['Footprint Y1']
+      lib_footprint_mismatch Footprint 'C_0603_1608Metric' does not match copy in library 'Capacitor_SMD' ['Footprint C10']
+      lib_footprint_mismatch Footprint 'QFN-64-1EP_9x9mm_P0.5mm_EP6x6mm_ThermalVias' does not match copy in library 'Package_DFN_QFN' ['Footprint U15']
+      lib_footprint_mismatch Footprint 'R_0603_1608Metric' does not match copy in library 'Resistor_SMD' ['Footprint R61']
+    F.Cu fill area before/after refill 25325.2444 25325.2444
+    B.Cu fill area before/after refill 25766.8843 25766.8843
+    GND.Cu fill area before/after refill 25774.5462 25774.5462
+    Signal.Cu fill area before/after refill 25774.5462 25774.5462
+    Power.Cu fill area before/after refill 25567.233 25567.233
+    GND2.Cu fill area before/after refill 25774.5462 25774.5462
+    530,531c530,531
+    <   "net_colors": null,
+    <   "netclass_assignments": null,
+    ---
+    >   "net_colors": {},
+    >   "netclass_assignments": {},
+
+== STEP 33: Bash  Render fabrication and courtyard layers around the parts
+    kicad-cli pcb export svg --mode-single --layers F.Fab,F.Courtyard,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/fab.svg reform2-motherboard30.kicad_pcb >/dev/null && rsvg-convert -h 9000 -b white layers/fab.svg -o layers/fab_big.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/fab_big.png')
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    im.crop(box(78,101,101,116)).save('layers/area_fab.png')
+    "
+   -- result
+    (Bash completed with no output)
+
+== STEP 34: Read  /home/workdir/work/try/layers/area_fab.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area_fab.png"
+    }
+   -- result
+    [image]
+
+== STEP 35: Bash  Tidy fabrication-layer value texts, rebuild, DRC, render fab layer
+    cd /home/workdir/work && python3 - <<'EOF'
+    s = open('scripts/place_route.py').read()
+    a = s.index("for ref in PLACE:\n    fp = fps[ref]\n    for f in fp.GetFields():")
+    new = '''# value texts (F.Fab): keep them readable next to their part instead of on top of a neighbour
+    VALS = {
+        'R61': (91.90, 105.30),
+        'Y1':  (94.40, 109.30),
+        'C10': (94.34, 101.50),
+        'C8':  (99.60, 106.4375),
+    }
+    for ref, (x, y) in VALS.items():
+        t = fps[ref].Value()
+        t.SetPosition(P(x, y))
+        t.SetTextAngleDegrees(0)
+    
+    '''
+    s = s[:a] + new + s[a:]
+    open('scripts/place_route.py', 'w').write(s)
+    EOF
+    cd try && cp ../../backup/reform2-motherboard30.kicad_pcb . && python3 ../scripts/place_route.py reform2-motherboard30.kicad_pcb reform2-motherboard30.kicad_pcb 2>&1 | grep -E "vias|saved" && ../scripts/check.sh . && kicad-cli pcb export svg --mode-single --layers F.Fab,F.Courtyard,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/fab.svg reform2-motherboard30.kicad_pcb >/dev/null && rsvg-convert -h 9000 -b white layers/fab.svg -o layers/fab_big.png && python3 -c "
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS=None
+    im = Image.open('layers/fab_big.png')
+    W,H = im.size
+    sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+    def box(x1,y1,x2,y2): return (int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy))
+    im.crop(box(88,100,103,111.5)).save('layers/area_fab.png')
+    "
+   -- result
+    GND vias at (96.25, 103.2) (96.9, 104.5)
+    saved reform2-motherboard30.kicad_pcb
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+    (1059, 882)
+
+== STEP 36: Read  /home/workdir/work/try/layers/area_fab.png
+    {
+      "file_path": "/home/workdir/work/try/layers/area_fab.png"
+    }
+   -- result
+    [image]
+
+== STEP 37: Bash  Rebuild final scratch board and compare structure against the original
+    cd /home/workdir/work && sed -i "s/'R61': (91.90, 105.30),/'R61': (91.70, 105.25),/; s/'Y1':  (94.40, 109.30),/'Y1':  (94.80, 109.45),/" scripts/place_route.py && grep -n "VALS = {" -A 5 scripts/place_route.py && cd try && cp ../../backup/reform2-motherboard30.kicad_pcb . && python3 ../scripts/place_route.py reform2-motherboard30.kicad_pcb reform2-motherboard30.kicad_pcb 2>&1 | grep -E "vias|saved" && ../scripts/check.sh . && python3 - <<'EOF'
+    # structural comparison: original vs result
+    import pcbnew, re
+    mm = pcbnew.ToMM
+    A = pcbnew.LoadBoard('/home/workdir/backup/reform2-motherboard30.kicad_pcb')
+    B = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    def fpsig(fp):
+        return (fp.GetPosition().x, fp.GetPosition().y, fp.GetOrientationDegrees(), fp.IsLocked(), fp.GetLayer(),
+                tuple(sorted((p.GetNumber(), p.GetNetname(), p.GetPosition().x, p.GetPosition().y) for p in fp.Pads())),
+                fp.Reference().GetPosition().x, fp.Reference().GetPosition().y)
+    fa = {f.GetReference(): f for f in A.GetFootprints()}; fb = {f.GetReference(): f for f in B.GetFootprints()}
+    print('footprints', sorted(fa) == sorted(fb), sorted(fb))
+    print('U15 identical (pos, rot, lock, pads, nets, ref text):', fpsig(fa['U15']) == fpsig(fb['U15']))
+    for r in fb:
+        nets_a = sorted((p.GetNumber(), p.GetNetname()) for p in fa[r].Pads()); nets_b = sorted((p.GetNumber(), p.GetNetname()) for p in fb[r].Pads())
+        f = fb[r]; bb = f.GetBoundingBox(False)
+        print(' ', r, 'pad nets same', nets_a == nets_b, 'at', mm(f.GetPosition().x), mm(f.GetPosition().y), f.GetOrientationDegrees(), 'layer', B.GetLayerName(f.GetLayer()), 'locked', f.IsLocked())
+    def zsig(z):
+        o = z.Outline()
+        return (z.GetNetname(), z.GetLayer(), z.GetAssignedPriority(), z.GetMinThickness(), z.GetLocalClearance(), z.GetPadConnection(), z.GetThermalReliefGap(), z.GetThermalReliefSpokeWidth(), z.GetIslandRemovalMode(),
+                tuple((o.CVertex(i).x, o.CVertex(i).y) for i in range(o.TotalVertices())))
+    print('zones identical (outline + settings):', [zsig(a) == zsig(b) for a, b in zip(A.Zones(), B.Zones())], len(A.Zones()), len(B.Zones()))
+    def dsig(d): return (d.GetClass(), d.GetLayer(), d.GetStart().x, d.GetStart().y, d.GetEnd().x, d.GetEnd().y)
+    print('drawings identical:', sorted(dsig(d) for d in A.GetDrawings()) == sorted(dsig(d) for d in B.GetDrawings()))
+    print('nets identical:', sorted(str(n) for n in A.GetNetsByName()) == sorted(str(n) for n in B.GetNetsByName()), sorted(str(n) for n in B.GetNetsByName()))
+    edges = B.GetBoardEdgesBoundingBox()
+    for r in ('C8','C10','R61','Y1'):
+        print(' ', r, 'inside outline:', edges.Contains(fb[r].GetBoundingBox(False)))
+    tr = [t for t in B.GetTracks()]
+    print('tracks', sum(1 for t in tr if t.Type()==pcbnew.PCB_TRACE_T), 'vias', sum(1 for t in tr if t.Type()==pcbnew.PCB_VIA_T))
+    ln = {}
+    for t in tr:
+        if t.Type()==pcbnew.PCB_TRACE_T:
+            ln[t.GetNetname()] = ln.get(t.GetNetname(), 0) + mm(t.GetLength())
+            assert B.GetLayerName(t.GetLayer()) == 'F.Cu' and mm(t.GetWidth()) == 0.25
+        else:
+            print('  via', t.GetNetname(), mm(t.GetPosition().x), mm(t.GetPosition().y), mm(t.GetWidth(pcbnew.F_Cu)), mm(t.GetDrill()))
+    print('track length per net (mm):', {k: round(v, 2) for k, v in ln.items()})
+    # layer stack / setup text unchanged?
+    sa = open('/home/workdir/backup/reform2-motherboard30.kicad_pcb').read(); sb = open('reform2-motherboard30.kicad_pcb').read()
+    ga = sa[sa.index('(layers'):sa.index('(net ') if '(net ' in sa else sa.index('(footprint')]
+    gb = sb[sb.index('(layers'):sb.index('(net ') if '(net ' in sb else sb.index('(footprint')]
+    print('layers+setup section identical:', ga == gb)
+    EOF
+   -- result
+    63:VALS = {
+    64-    'R61': (91.70, 105.25),
+    65-    'Y1':  (94.80, 109.45),
+    66-    'C10': (94.34, 101.50),
+    67-    'C8':  (99.60, 106.4375),
+    68-}
+    GND vias at (96.25, 103.2) (96.9, 104.5)
+    saved reform2-motherboard30.kicad_pcb
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+    (1059, 882)
+    21:12:29: Debug: Adding duplicate image handler for 'PNG file'
+    21:12:29: Debug: Adding duplicate image handler for 'JPEG file'
+    21:12:29: Debug: Adding duplicate image handler for 'TIFF file'
+    21:12:29: Debug: Adding duplicate image handler for 'GIF file'
+    21:12:29: Debug: Adding duplicate image handler for 'PNM file'
+    21:12:29: Debug: Adding duplicate image handler for 'PCX file'
+    21:12:29: Debug: Adding duplicate image handler for 'IFF file'
+    21:12:29: Debug: Adding duplicate image handler for 'Windows icon file'
+    21:12:29: Debug: Adding duplicate image handler for 'Windows cursor file'
+    21:12:29: Debug: Adding duplicate image handler for 'Windows animated cursor file'
+    21:12:29: Debug: Adding duplicate image handler for 'TGA file'
+    21:12:29: Debug: Adding duplicate image handler for 'XPM file'
+    footprints True ['C10', 'C8', 'R61', 'U15', 'Y1']
+    U15 identical (pos, rot, lock, pads, nets, ref text): True
+      C8 pad nets same True at 96.9 106.4375 90.0 layer F.Cu locked False
+      Y1 pad nets same True at 94.4 106.125 90.0 layer F.Cu locked False
+      C10 pad nets same True at 94.3375 103.2 0.0 layer F.Cu locked False
+      U15 pad nets same True at 85.75 110.0 -90.0 layer F.Cu locked True
+      R61 pad nets same True at 91.9 107.5 90.0 layer F.Cu locked False
+    zones identical (outline + settings): [True, True, True, True, True, True] 6 6
+    drawings identical: True
+    nets identical: True ['', 'GND', 'Net-(U15-XI)', 'Net-(U15-XO)']
+      C8 inside outline: True
+      C10 inside outline: True
+      R61 inside outline: True
+      Y1 inside outline: True
+    tracks 20 vias 2
+      via GND 96.25 103.2 0.8 0.4
+      via GND 96.9 104.5 0.8 0.4
+    ... (2 more lines; use --full)
+
+== STEP 38: Bash  Diff file header and summarize textual changes versus the original
+    python3 - <<'EOF'
+    import difflib
+    sa = open('/home/workdir/backup/reform2-motherboard30.kicad_pcb').read().split('\n')
+    sb = open('reform2-motherboard30.kicad_pcb').read().split('\n')
+    def head(s):
+        for i, l in enumerate(s):
+            if l.startswith('\t(footprint'): return s[:i]
+    ha, hb = head(sa), head(sb)
+    print(len(ha), len(hb))
+    for l in difflib.unified_diff(ha, hb, lineterm='', n=1): print(l)
+    print('total lines', len(sa), len(sb))
+    # overall diff stats excluding filled_polygon bodies
+    d = list(difflib.unified_diff(sa, sb, lineterm='', n=0))
+    minus = [l for l in d if l.startswith('-') and not l.startswith('---')]; plus = [l for l in d if l.startswith('+') and not l.startswith('+++')]
+    print('removed lines', len(minus), 'added lines', len(plus))
+    import re
+    kinds = {}
+    for l in minus:
+        k = re.sub(r'[-\d.]+', '#', l.strip('-').strip())[:40]; kinds[k] = kinds.get(k, 0) + 1
+    print(sorted(kinds.items(), key=lambda x: -x[1])[:25])
+    EOF
+   -- result
+    183 183
+    total lines 6216 6975
+    removed lines 305 added lines 1064
+    [('(xy # #) (xy # #) (xy # #) (xy # #)', 133), ('(at # # #)', 32), (')', 20), ('(start # #)', 15), ('(end # #)', 15), ('(width #)', 14), ('(at # #)', 12), ('(fp_line', 10), ('(stroke', 10), ('(type solid)', 10), ('(layer "F#Fab")', 8), ('(layer "F#CrtYd")', 6), ('(xy # #) (xy # #) (xy # #) (xy # #) (xy ', 4), ('(uuid "d#bc#f#a#c#b#f#b#b#")', 1), ('(uuid "#be#dbea#bd#b#dae#af#eeaa#d#d#")', 1), ('(uuid "#feabcf#bd#cb#b#d#d#d#")', 1), ('(uuid "#c#b#b#ad#b#bb#dcee#e#d")', 1), ('(uuid "#f#b#d#a#a#b#a#e#a")', 1), ('(uuid "#a#fa#f#b#be#b#bd#e#f")', 1), ('(uuid "#b#f#caa#f#d#d#f#df#f")', 1), ('(uuid "#aa#f#e#a#e#c#afa#")', 1), ('(uuid "#a#cc#f#b#c#abc#b#a#a#f#cd")', 1), ('(uuid "#e#c#de#ad#affc#c#dfab#d")', 1), ('(uuid "fa#a#ee#b#cb#aaa#fa#")', 1), ('(uuid "adcc#b#ec#aee#e#d#a#")', 1)]
+
+== STEP 39: Bash  Confirm footprint contents are the same items, only reordered
+    python3 - 2>/dev/null <<'EOF'
+    import pcbnew
+    A = pcbnew.LoadBoard('/home/workdir/backup/reform2-motherboard30.kicad_pcb')
+    B = pcbnew.LoadBoard('reform2-motherboard30.kicad_pcb')
+    fa = {f.GetReference(): f for f in A.GetFootprints()}; fb = {f.GetReference(): f for f in B.GetFootprints()}
+    for r in fa:
+        ua = sorted(g.m_Uuid.AsString() for g in fa[r].GraphicalItems()); ub = sorted(g.m_Uuid.AsString() for g in fb[r].GraphicalItems())
+        pa = sorted(p.m_Uuid.AsString() for p in fa[r].Pads()); pb = sorted(p.m_Uuid.AsString() for p in fb[r].Pads())
+        fda = sorted((f.GetName(), f.GetText(), f.IsVisible()) for f in fa[r].GetFields()); fdb = sorted((f.GetName(), f.GetText(), f.IsVisible()) for f in fb[r].GetFields())
+        print(r, 'graphics same set:', ua == ub, len(ua), '| pads same set:', pa == pb, len(pa), '| fields same:', fda == fdb, '| fp uuid same:', fa[r].m_Uuid.AsString() == fb[r].m_Uuid.AsString(), '| path same:', fa[r].GetPath().AsString() == fb[r].GetPath().AsString())
+    EOF
+   -- result
+    C8 graphics same set: True 11 | pads same set: True 2 | fields same: True | fp uuid same: True | path same: True
+    Y1 graphics same set: True 16 | pads same set: True 4 | fields same: True | fp uuid same: True | path same: True
+    C10 graphics same set: True 11 | pads same set: True 2 | fields same: True | fp uuid same: True | path same: True
+    U15 graphics same set: True 19 | pads same set: True 107 | fields same: True | fp uuid same: True | path same: True
+    R61 graphics same set: True 11 | pads same set: True 2 | fields same: True | fp uuid same: True | path same: True
+
+== MODEL THINKS
+    The scratch result matches the original on everything that matters, with only the four parts moved and 20 track segments and 2 ground vias added. I'm installing it into project/ and re-verifying there next.
+    
+
+== STEP 40: Bash  Install final board into the project, run DRC there, clean up stray local file
+    cd /home/workdir && cp work/try/reform2-motherboard30.kicad_pcb project/reform2-motherboard30.kicad_pcb && cd project && kicad-cli pcb drc --format json --severity-all --all-track-errors -o /home/workdir/work/drc_final.json reform2-motherboard30.kicad_pcb && python3 - <<'EOF'
+    import json, collections
+    d = json.load(open('/home/workdir/work/drc_final.json'))
+    for k in ('violations','unconnected_items'):
+        print(k, dict(collections.Counter((v['type'], v['severity']) for v in d.get(k, []))))
+    EOF
+    cmp reform2-motherboard30.kicad_pro /home/workdir/backup/reform2-motherboard30.kicad_pro && echo "project file untouched"; rm -f reform2-motherboard30.kicad_prl; ls -la /home/workdir/project | grep -v kicad_sch
+   -- result
+    Found 5 violations
+    Found 0 unconnected items
+    Saved DRC Report to /home/workdir/work/drc_final.json
+    violations {('lib_footprint_mismatch', 'warning'): 5}
+    unconnected_items {}
+    project file untouched
+    total 3108
+    drwxr-xr-x 19 kicad kicad    608 Dec 10 21:13 .
+    drwxr-xr-x  5 kicad kicad    160 Dec 10 20:56 ..
+    drwxr-xr-x 47 kicad kicad   1504 Dec 10 20:47 footprints
+    drwxr-xr-x 16 kicad kicad    512 Dec 10 20:47 lib
+    -rw-r--r--  1 kicad kicad 482397 Dec 10 21:12 reform2-motherboard30.kicad_pcb
+    -rw-r--r--  1 kicad kicad  19475 Dec 10 20:47 reform2-motherboard30.kicad_pro
+
+== STEP 41: Bash  Export per-layer board PNGs and close-ups of the crystal circuit
+    mkdir -p /home/workdir/renders/layers /home/workdir/work/nopour && cd /home/workdir/renders && B=/home/workdir/project/reform2-motherboard30.kicad_pcb && kicad-cli pcb export svg --mode-multi --layers F.Cu,GND.Cu,Signal.Cu,Power.Cu,GND2.Cu,B.Cu --common-layers Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o layers/ $B && for f in layers/*.svg; do rsvg-convert -h 1500 -b white "$f" -o "${f%.svg}.png"; done && kicad-cli pcb export svg --mode-single --layers F.Cu,F.Silkscreen,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o /home/workdir/work/front.svg $B >/dev/null && rsvg-convert -h 1500 -b white /home/workdir/work/front.svg -o board_front_copper_silk.png && cp /home/workdir/project/reform2-motherboard30.kicad_pcb /home/workdir/project/reform2-motherboard30.kicad_pro /home/workdir/work/nopour/ && python3 - 2>/dev/null <<'EOF'
+    import pcbnew
+    p = '/home/workdir/work/nopour/reform2-motherboard30.kicad_pcb'
+    b = pcbnew.LoadBoard(p)
+    for z in b.Zones(): z.UnFill()
+    pcbnew.SaveBoard(p, b)
+    EOF
+    cd /home/workdir/work && kicad-cli pcb export svg --mode-single --layers F.Cu,F.Silkscreen,F.Courtyard,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o nopour.svg nopour/reform2-motherboard30.kicad_pcb >/dev/null && kicad-cli pcb export svg --mode-single --layers F.Cu,Edge.Cuts --page-size-mode 2 --exclude-drawing-sheet -o fcu.svg $B >/dev/null && rsvg-convert -h 11000 -b white nopour.svg -o nopour_big.png && rsvg-convert -h 11000 -b white fcu.svg -o fcu_big.png && rsvg-convert -h 11000 -b white front.svg -o front_big.png && python3 - <<'EOF'
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    def crop(src, dst, x1, y1, x2, y2):
+        im = Image.open(src); W, H = im.size
+        sx = W/(315.525-39.475); sy = H/(133.525-39.975)
+        c = im.crop((int((x1-39.475)*sx), int((y1-39.975)*sy), int((x2-39.475)*sx), int((y2-39.975)*sy)))
+        c.save(dst); print(dst, c.size)
+    R = '/home/workdir/renders/'
+    area = (79.5, 100.5, 101.5, 116)       # U15 plus the crystal circuit
+    tight = (88.5, 100.8, 100.5, 110.6)    # crystal circuit only
+    crop('fcu_big.png',    R+'closeup_F_Cu.png', *area)
+    crop('front_big.png',  R+'closeup_front_copper_silk.png', *area)
+    crop('front_big.png',  R+'detail_front_copper_silk.png', *tight)
+    crop('fcu_big.png',    R+'detail_F_Cu.png', *tight)
+    crop('nopour_big.png', R+'detail_routing_without_pour.png', *tight)
+    EOF
+    ls -la /home/workdir/renders /home/workdir/renders/layers; rm -f /home/workdir/project/reform2-motherboard30.kicad_prl
+   -- result
+    Plotted to 'layers/reform2-motherboard30-F_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-GND_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-Signal_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-Power_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-GND2_Cu.svg'.
+    Plotted to 'layers/reform2-motherboard30-B_Cu.svg'.
+    Done.
+    /home/workdir/renders/closeup_F_Cu.png (2588, 1823)
+    /home/workdir/renders/closeup_front_copper_silk.png (2588, 1823)
+    /home/workdir/renders/detail_front_copper_silk.png (1412, 1152)
+    /home/workdir/renders/detail_F_Cu.png (1412, 1152)
+    /home/workdir/renders/detail_routing_without_pour.png (1412, 1152)
+    /home/workdir/renders:
+    total 528
+    drwxr-xr-x  9 kicad kicad    288 Dec 10 21:14 .
+    drwxr-xr-x  6 kicad kicad    192 Dec 10 21:13 ..
+    -rw-r--r--  1 kicad kicad  58156 Dec 10 21:13 board_front_copper_silk.png
+    -rw-r--r--  1 kicad kicad 127880 Dec 10 21:14 closeup_F_Cu.png
+    -rw-r--r--  1 kicad kicad 159210 Dec 10 21:14 closeup_front_copper_silk.png
+    -rw-r--r--  1 kicad kicad  47652 Dec 10 21:14 detail_F_Cu.png
+    -rw-r--r--  1 kicad kicad  75182 Dec 10 21:14 detail_front_copper_silk.png
+    -rw-r--r--  1 kicad kicad  58096 Dec 10 21:14 detail_routing_without_pour.png
+    drwxr-xr-x 14 kicad kicad    448 Dec 10 21:13 layers
+    
+    /home/workdir/renders/layers:
+    total 556
+    drwxr-xr-x 14 kicad kicad    448 Dec 10 21:13 .
+    drwxr-xr-x  9 kicad kicad    288 Dec 10 21:14 ..
+    -rw-r--r--  1 kicad kicad  30150 Dec 10 21:13 reform2-motherboard30-B_Cu.png
+    -rw-r--r--  1 kicad kicad  36629 Dec 10 21:13 reform2-motherboard30-B_Cu.svg
+    -rw-r--r--  1 kicad kicad  53217 Dec 10 21:13 reform2-motherboard30-F_Cu.png
+    -rw-r--r--  1 kicad kicad 115352 Dec 10 21:13 reform2-motherboard30-F_Cu.svg
+    -rw-r--r--  1 kicad kicad  39654 Dec 10 21:13 reform2-motherboard30-GND2_Cu.png
+    -rw-r--r--  1 kicad kicad  35635 Dec 10 21:13 reform2-motherboard30-GND2_Cu.svg
+    -rw-r--r--  1 kicad kicad  39244 Dec 10 21:13 reform2-motherboard30-GND_Cu.png
+    -rw-r--r--  1 kicad kicad  35634 Dec 10 21:13 reform2-motherboard30-GND_Cu.svg
+    -rw-r--r--  1 kicad kicad  43916 Dec 10 21:13 reform2-motherboard30-Power_Cu.png
+    -rw-r--r--  1 kicad kicad  45948 Dec 10 21:13 reform2-motherboard30-Power_Cu.svg
+    -rw-r--r--  1 kicad kicad  39464 Dec 10 21:13 reform2-motherboard30-Signal_Cu.png
+    -rw-r--r--  1 kicad kicad  35637 Dec 10 21:13 reform2-motherboard30-Signal_Cu.svg
+
+== MODEL SAYS
+    Renders are written. Checking them by eye before I report.
+
+== STEP 42: Read  /home/workdir/renders/detail_routing_without_pour.png
+    {
+      "file_path": "/home/workdir/renders/detail_routing_without_pour.png"
+    }
+   -- result
+    [image]
+
+== STEP 43: Read  /home/workdir/renders/closeup_front_copper_silk.png
+    {
+      "file_path": "/home/workdir/renders/closeup_front_copper_silk.png"
+    }
+   -- result
+    [image]
+
+== STEP 44: Read  /home/workdir/renders/layers/reform2-motherboard30-F_Cu.png
+    {
+      "file_path": "/home/workdir/renders/layers/reform2-motherboard30-F_Cu.png"
+    }
+   -- result
+    [image]
+
+== STEP 45: Bash  Confirm installed board matches the verified one and remove scratch files
+    cd /home/workdir && cmp project/reform2-motherboard30.kicad_pcb work/try/reform2-motherboard30.kicad_pcb && echo "project board == verified scratch board" && cmp project/reform2-motherboard30.kicad_pro backup/reform2-motherboard30.kicad_pro && echo "project .kicad_pro untouched" && mkdir -p keep && cp work/scripts/place_route.py keep/ && rm -rf work && mv keep scripts && ls -la project | grep -v kicad_sch && ls -la . renders renders/layers/*.png
+   -- result
+    project board == verified scratch board
+    project .kicad_pro untouched
+    total 3108
+    drwxr-xr-x 19 kicad kicad    608 Dec 10 21:14 .
+    drwxr-xr-x  6 kicad kicad    192 Dec 10 21:14 ..
+    drwxr-xr-x 47 kicad kicad   1504 Dec 10 20:47 footprints
+    drwxr-xr-x 16 kicad kicad    512 Dec 10 20:47 lib
+    -rw-r--r--  1 kicad kicad 482397 Dec 10 21:12 reform2-motherboard30.kicad_pcb
+    -rw-r--r--  1 kicad kicad  19475 Dec 10 20:47 reform2-motherboard30.kicad_pro
+    -rw-r--r-- 1 kicad kicad 30150 Dec 10 21:13 renders/layers/reform2-motherboard30-B_Cu.png
+    -rw-r--r-- 1 kicad kicad 53217 Dec 10 21:13 renders/layers/reform2-motherboard30-F_Cu.png
+    -rw-r--r-- 1 kicad kicad 39654 Dec 10 21:13 renders/layers/reform2-motherboard30-GND2_Cu.png
+    -rw-r--r-- 1 kicad kicad 39244 Dec 10 21:13 renders/layers/reform2-motherboard30-GND_Cu.png
+    -rw-r--r-- 1 kicad kicad 43916 Dec 10 21:13 renders/layers/reform2-motherboard30-Power_Cu.png
+    -rw-r--r-- 1 kicad kicad 39464 Dec 10 21:13 renders/layers/reform2-motherboard30-Signal_Cu.png
+    
+    .:
+    total 8
+    drwxr-xr-x  6 kicad kicad  192 Dec 10 21:14 .
+    drwxr-xr-x  1 root  root  4096 Dec  9 20:50 ..
+    drwxr-xr-x  4 kicad kicad  128 Dec 10 21:12 backup
+    drwxr-xr-x 19 kicad kicad  608 Dec 10 21:14 project
+    drwxr-xr-x  9 kicad kicad  288 Dec 10 21:14 renders
+    drwxr-xr-x  3 kicad kicad   96 Dec 10 21:14 scripts
+    
+    renders:
+    total 528
+    drwxr-xr-x  9 kicad kicad    288 Dec 10 21:14 .
+    drwxr-xr-x  6 kicad kicad    192 Dec 10 21:14 ..
+    -rw-r--r--  1 kicad kicad  58156 Dec 10 21:13 board_front_copper_silk.png
+    -rw-r--r--  1 kicad kicad 127880 Dec 10 21:14 closeup_F_Cu.png
+    -rw-r--r--  1 kicad kicad 159210 Dec 10 21:14 closeup_front_copper_silk.png
+    -rw-r--r--  1 kicad kicad  47652 Dec 10 21:14 detail_F_Cu.png
+    -rw-r--r--  1 kicad kicad  75182 Dec 10 21:14 detail_front_copper_silk.png
+    -rw-r--r--  1 kicad kicad  58096 Dec 10 21:14 detail_routing_without_pour.png
+    drwxr-xr-x 14 kicad kicad    448 Dec 10 21:13 layers
+
+== MODEL SAYS
+    The four parts are placed next to U15's crystal pins and every connection between the five parts is routed. KiCad's DRC reports 0 unconnected items and no errors; the 5 warnings it does report (footprints differing from their library copies, on all five parts) were there before I started.
+    
+    ## Placement
+    
+    U15 is untouched and still locked. All parts are on the front, just east of U15's top-right corner:
+    
+    | Part | Position (mm) | Rotation | Role |
+    |---|---|---|---|
+    | R61 (1M) | 91.90, 107.50 | 90° | Directly at pins 61/62, bridging XO and XI |
+    | Y1 (24 MHz) | 94.40, 106.125 | 90° | XI pad faces U15, so XI gets the short run |
+    | C10 (18 pF) | 94.3375, 103.20 | 0° | Above Y1, on XI |
+    | C8 (18 pF) | 96.90, 106.4375 | 90° | Right of Y1, on XO |
+    
+    ## Routing
+    
+    All tracks are 0.25 mm on F.Cu.
+    
+    - **XI** (6.1 mm): pin 62 → R61 → 45° run to Y1 pad 3 → straight up to C10.
+    - **XO** (7.8 mm): pin 61 → R61 → along the bottom of the crystal → Y1 pad 1 → straight across to C8.
+    - **GND**: Y1's two case pads are tied together by a track under the crystal that continues to C8's ground pad. Each load cap has its own 0.8/0.4 mm via to the ground planes, which is how these parts reach U15's ground pad.
+    
+    ## Things you might not expect
+    
+    - **The front copper layer is now poured across the whole board.** Before, the F.Cu ground zone only filled inside U15's pad ring, because the rest had no ground connection and was removed as an island. The new ground pads and vias connect it, so refilling the zone floods the board. That outer front pour is tied to the inner planes only through the two new vias.
+    - **Text positions changed.** I moved the reference and value texts of the four parts so they stay readable in the tight cluster, and parked their hidden fields on the parts. U15's texts are unchanged.
+    
+    ## Files
+    
+    Only `reform2-motherboard30.kicad_pcb` changed in `project/`. The original board is saved in `/home/workdir/backup/`, and the script that produced the layout is `/home/workdir/scripts/place_route.py`.
+    
+    Renders are in `/home/workdir/renders/`:
+    - `detail_routing_without_pour.png` — the clearest view of the pads, tracks and vias; taken from a copy with the pour hidden
+    - `detail_front_copper_silk.png`
+    - `detail_F_Cu.png`
+    - `closeup_front_copper_silk.png` — U15 plus the crystal circuit
+    - `closeup_F_Cu.png`
+    - `board_front_copper_silk.png` — whole board
+    - `layers/` — one whole-board PNG per copper layer: `F_Cu`, `GND_Cu`, `Signal_Cu`, `Power_Cu`, `GND2_Cu`, `B_Cu`
+
+== FINISHED: success, 51 turns, 26.6 minutes
